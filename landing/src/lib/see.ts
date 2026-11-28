@@ -45,6 +45,8 @@ export type Space = {
   city?: string | null;
   recommended_partners?: PartnerVenue[];
   member_count?: number;
+  /** "meetup": the chat of an open feed meetup, for the people going. */
+  kind?: "group" | "meetup";
 };
 /** user_id is null for messages from SEEGuide. */
 export type Message = {
@@ -83,6 +85,8 @@ export type MeetupAttendee = {
 export type Meetup = {
   id: string;
   space_id: string | null;
+  /** The meetup's own chat (open feed meetups). Only people going can open it. */
+  chat_space_id: string | null;
   creator_user_id: string;
   title: string;
   description: string;

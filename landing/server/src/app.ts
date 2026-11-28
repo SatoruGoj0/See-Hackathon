@@ -262,7 +262,11 @@ export function createApp(cfg: AppConfig) {
   app.post("/auth/verify-email", async (c) => {
     const { token } = (await body(c)) as { token?: unknown };
     const userId = await useLink(token, "verify_email");
-    if (!userId) return c.json({ error: "This link is invalid or has expired. Sign in and send a new one." }, 400);
+    if (!userId) {
+      // Opening the link a second time, or an older link after the email was confirmed, is fine.
+      if (isEmailToken(token) && (await db.isConfirmedByLink(hashToken(token)))) return c.json({ ok: true });
+      return c.json({ error: "This link has expired. Sign in and send a new one." }, 400);
+    }
     await db.markEmailVerified(userId);
     return c.json({ ok: true });
   });
@@ -545,7 +549,7 @@ export function createApp(cfg: AppConfig) {
     if (!data) return notFound(c);
 
     const existingPartners = Array.isArray(data.space.recommended_partners) ? data.space.recommended_partners : [];
-    if (existingPartners.length === 0 && matching.isConfigured) {
+    if (existingPartners.length === 0 && matching.isConfigured && data.space.kind !== "meetup") {
       const detail = await matching.getSpaceDetail(id);
       if (detail?.recommended_partners?.length) {
         data.space.recommended_partners = detail.recommended_partners;
@@ -560,10 +564,12 @@ export function createApp(cfg: AppConfig) {
   /** Leave a Space on your own. You are not put back automatically. */
   app.post("/spaces/:id/leave", async (c) => {
     const id = c.req.param("id");
+    const kind = await db.getSpaceKind(id);
     const left = await db.removeMemberFromSpace(id, uid(c));
     if (!left) return notFound(c);
     await Promise.allSettled([
-      matching.notifySpaceLeft(id, uid(c)),
+      // Meetup chats aren't the matching engine's groups.
+      kind === "group" ? matching.notifySpaceLeft(id, uid(c)) : Promise.resolve(),
       chat.notifyMemberLeft(id, uid(c)),
     ]);
     return c.json({ ok: true });
@@ -752,6 +758,18 @@ export function createApp(cfg: AppConfig) {
       });
   }
 
+  /** Tells the Chat VPS who is in a meetup's chat after an RSVP changes. */
+  async function syncMeetupChat(chatSpaceId: string | null, userId: string, going: boolean) {
+    if (!chatSpaceId || !chat.isConfigured) return;
+    try {
+      if (!going) return void (await chat.notifyMemberLeft(chatSpaceId, userId));
+      const data = await db.getSpaceWithMembers(chatSpaceId);
+      if (data) await chat.syncSpace({ id: data.space.id, name: data.space.name, mode: data.space.mode }, data.memberIds);
+    } catch (err) {
+      console.warn("Chat sync for meetup failed:", err instanceof Error ? err.message : err);
+    }
+  }
+
   app.get("/meetups", async (c) => {
     const spaceId = c.req.query("spaceId")?.trim() || null;
     const scopeRaw = c.req.query("scope");
@@ -795,7 +813,7 @@ export function createApp(cfg: AppConfig) {
       if (rawObj["intention"] === undefined) intention = spaceData.space.mode;
     }
 
-    const { meetup, chatMessage } = await db.createMeetup({
+    const { meetup, chatMessage, chatSpace } = await db.createMeetup({
       spaceId: parsed.value.space_id,
       creatorId: uid(c),
       title: parsed.value.title,
@@ -815,6 +833,7 @@ export function createApp(cfg: AppConfig) {
     if (parsed.value.space_id && chatMessage && chat.isConfigured) {
       void chat.publishMessage(parsed.value.space_id, chatMessage).catch(() => {});
     }
+    if (chatSpace && chat.isConfigured) void chat.syncSpace(chatSpace, [uid(c)]).catch(() => {});
 
     return c.json({ meetup, message: chatMessage }, 201);
   });
@@ -880,6 +899,7 @@ export function createApp(cfg: AppConfig) {
     if (parsed.value === "going") {
       sendMeetupFeedbackAsync(uid(c), meetup.space_id, "meetup_rsvp", meetup.partner_id);
     }
+    void syncMeetupChat(result.meetup?.chat_space_id ?? null, uid(c), parsed.value === "going");
 
     return c.json({ ok: true, meetup: result.meetup });
   });
@@ -896,6 +916,7 @@ export function createApp(cfg: AppConfig) {
     }
 
     sendMeetupFeedbackAsync(uid(c), meetup.space_id, "partner_checkin", meetup.partner_id);
+    void syncMeetupChat(result.meetup?.chat_space_id ?? null, uid(c), true);
 
     return c.json({ ok: true, meetup: result.meetup });
   });

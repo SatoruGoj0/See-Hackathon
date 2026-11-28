@@ -1,4 +1,5 @@
 import { useMutation, useQueryClient } from "@tanstack/react-query";
+import { Link } from "@tanstack/react-router";
 import { Calendar, CheckCircle2, ExternalLink, MapPin, Sparkles, Users } from "lucide-react";
 import { toast } from "sonner";
 import { PersonAvatar } from "@/components/see/PersonAvatar";
@@ -36,6 +37,8 @@ export function MeetupCard({
 
   const invalidate = async () => {
     await qc.invalidateQueries({ queryKey: ["meetups"] });
+    // Going adds you to the meetup's chat, leaving removes you.
+    if (meetup.chat_space_id) await qc.invalidateQueries({ queryKey: ["spaces"] });
     if (meetup.space_id) {
       await qc.invalidateQueries({ queryKey: ["messages", meetup.space_id] });
     }
@@ -166,6 +169,15 @@ export function MeetupCard({
                 >
                   {checkin.isPending ? "Checking in…" : "Check In IRL"}
                 </Button>
+              )}
+              {meetup.chat_space_id && (
+                <Link
+                  to="/app/spaces/$spaceId"
+                  params={{ spaceId: meetup.chat_space_id }}
+                  className="inline-flex h-9 items-center rounded-full border border-border bg-background px-3 text-xs font-semibold text-foreground hover:bg-muted"
+                >
+                  Open chat
+                </Link>
               )}
               {!isCheckedIn && (
                 <Button

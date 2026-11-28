@@ -20,6 +20,11 @@ const mailer = resendKey
   ? resendMailer(resendKey, process.env["EMAIL_FROM"]?.trim() || "SEE <no-reply@getseeapp.com>")
   : logMailer;
 if (!resendKey) console.warn("RESEND_API_KEY not set: emails are printed to this log instead of being sent");
+// Links in emails and the Google redirect are built from APP_URL, so it must be the public address.
+if (/^https?:\/\/(localhost|127\.|0\.0\.0\.0)/.test(config.appUrl)) {
+  console.warn(`APP_URL is ${config.appUrl}: links in emails will only work on this machine. Set APP_URL to the site address in .env`);
+}
+console.log(`Email links and Google sign-in use ${config.appUrl}`);
 
 const app = createApp({
   pool,

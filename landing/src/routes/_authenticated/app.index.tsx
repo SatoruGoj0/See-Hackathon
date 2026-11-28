@@ -11,7 +11,7 @@ import { MeetupCard } from "@/components/see/MeetupCard";
 import { useMode } from "@/components/see/mode";
 import { PersonAvatar } from "@/components/see/PersonAvatar";
 import { api } from "@/lib/api";
-import { FEED_SCOPES, FEED_SCOPE_LABEL, feedMeetupsQuery, feedRecommendationsQuery, googleMapsUrl, initialsOf, MODE_LABEL, MODES, postsQuery, resolveAuthor, timeAgo, toAuthors, type Authors, type FeedRecommendation, type FeedScope, type Mode, type Post } from "@/lib/see";
+import { FEED_SCOPES, FEED_SCOPE_LABEL, feedMeetupsQuery, feedRecommendationsQuery, googleMapsUrl, initialsOf, MODE_LABEL, postsQuery, resolveAuthor, timeAgo, toAuthors, type Authors, type FeedRecommendation, type FeedScope, type Mode, type Post } from "@/lib/see";
 import { LIMITS } from "../../../shared/validation";
 import { cn } from "@/lib/utils";
 
@@ -33,7 +33,8 @@ function Feed() {
   const { mode } = useMode();
   const qc = useQueryClient();
   const [tab, setTab] = useState<FeedTab>("in");
-  const [meetupIntention, setMeetupIntention] = useState<Mode | "all">("all");
+  // Meetups follow the Friendship / Collaboration switch, like the posts.
+  const meetupIntention: Mode = mode;
   const [createMeetupOpen, setCreateMeetupOpen] = useState(false);
   const [meetupPrefill, setMeetupPrefill] = useState<MeetupPrefill | null>(null);
 
@@ -85,7 +86,7 @@ function Feed() {
   return (
     <div>
       <h1 className="pb-3 font-sans text-xl font-semibold tracking-normal">
-        {tab === "meetups" ? "IRL Meetups · Tbilisi" : `${MODE_LABEL[mode]} feed`}
+        {tab === "meetups" ? `${MODE_LABEL[mode]} meetups · Tbilisi` : `${MODE_LABEL[mode]} feed`}
       </h1>
       <TooltipProvider delayDuration={200}>
         <div aria-label="Feed controls" className="sticky top-[var(--app-header-height)] z-30 -mx-4 flex h-16 items-center justify-between gap-1 border-b border-border bg-background/95 px-4 backdrop-blur-sm md:mx-0 md:px-0">
@@ -133,22 +134,6 @@ function Feed() {
 
       {tab === "meetups" ? (
         <div role="tabpanel" aria-label="IRL Meetups" className="pt-4">
-          <div className="mb-4 flex flex-wrap items-center gap-2">
-            {(["all", ...MODES] as const).map((filter) => (
-              <button
-                key={filter}
-                type="button"
-                onClick={() => setMeetupIntention(filter)}
-                className={cn(
-                  "h-9 rounded-full px-4 text-xs font-semibold transition-colors",
-                  meetupIntention === filter ? "bg-primary text-primary-foreground" : "bg-muted text-muted-foreground hover:text-foreground",
-                )}
-              >
-                {filter === "all" ? "All" : MODE_LABEL[filter]}
-              </button>
-            ))}
-          </div>
-
           {recommendations.data && recommendations.data.length > 0 && (
             <section aria-label="Recommended for You by SEEGuide" className="mb-5 rounded-3xl border border-border bg-tint/45 p-4">
               <p className="flex items-center gap-1.5 text-xs font-semibold uppercase tracking-widest text-primary">
@@ -246,7 +231,7 @@ function Feed() {
               setCreateMeetupOpen(open);
               if (!open) setMeetupPrefill(null);
             }}
-            defaultIntention={meetupIntention === "all" ? mode : meetupIntention}
+            defaultIntention={mode}
             prefill={meetupPrefill}
           />
         </div>

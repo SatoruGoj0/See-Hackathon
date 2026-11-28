@@ -128,8 +128,11 @@ describe("SEE API", { skip: !DB && "set TEST_DATABASE_URL to run API tests" }, (
     assert.equal((await call("/auth/register", { method: "POST", body: { email: "mail@example.com", password: "another password" } })).status, 409);
 
     const confirm = linkToken(outbox.filter((m) => m.to === "mail@example.com").at(-1));
-    assert.equal((await call("/auth/verify-email", { method: "POST", body: { token: confirm } })).status, 200);
-    assert.equal((await call("/auth/verify-email", { method: "POST", body: { token: confirm } })).status, 400, "links work once");
+    await call("/me/verify-email/resend", { method: "POST" });
+    assert.notEqual(linkToken(outbox.filter((m) => m.to === "mail@example.com").at(-1)), confirm);
+    assert.equal((await call("/auth/verify-email", { method: "POST", body: { token: confirm } })).status, 200, "the first email still works after a resend");
+    assert.equal((await call("/auth/verify-email", { method: "POST", body: { token: confirm } })).status, 200, "opening it again just says confirmed");
+    assert.equal((await call("/auth/verify-email", { method: "POST", body: { token: "0".repeat(64) } })).status, 400);
     assert.equal((await call("/me")).json.email_verified, true);
 
     const other = visitor();
@@ -607,6 +610,22 @@ describe("SEE API", { skip: !DB && "set TEST_DATABASE_URL to run API tests" }, (
     // u2 leaves -> u5 can join
     assert.equal((await u2.req(`/meetups/${meetupId}/rsvp`, { method: "POST", body: { status: "cancelled" } })).status, 200);
     assert.equal((await u5.req(`/meetups/${meetupId}/rsvp`, { method: "POST", body: { status: "going" } })).status, 200);
+
+    // The meetup has its own chat: people going can open it, the others can't.
+    const chatId = created.json.meetup.chat_space_id;
+    assert.ok(chatId, "an open feed meetup gets a chat");
+    const chatSpace = await u5.req(`/spaces/${chatId}`);
+    assert.equal(chatSpace.status, 200);
+    assert.equal(chatSpace.json.space.kind, "meetup");
+    assert.deepEqual([...chatSpace.json.memberIds].sort(), [u1.id, u3.id, u4.id, u5.id].sort());
+    assert.equal((await u2.req(`/spaces/${chatId}`)).status, 404, "cancelling the seat removes you from the chat");
+    assert.equal((await u5.req(`/spaces/${chatId}/messages`, { method: "POST", body: { body: "See you there" } })).status, 200);
+    assert.ok((await u5.req("/spaces")).json.some((s: any) => s.id === chatId && s.kind === "meetup"));
+    // Leaving the chat and then going again brings you back.
+    await u5.req(`/spaces/${chatId}/leave`, { method: "POST" });
+    await u5.req(`/meetups/${meetupId}/rsvp`, { method: "POST", body: { status: "cancelled" } });
+    await u5.req(`/meetups/${meetupId}/rsvp`, { method: "POST", body: { status: "going" } });
+    assert.equal((await u5.req(`/spaces/${chatId}`)).status, 200);
 
     // Feed filtering
     const feedFriend = await u1.req("/meetups?scope=feed&intention=friendship&city=Tbilisi");

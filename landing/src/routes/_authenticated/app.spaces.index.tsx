@@ -28,7 +28,7 @@ function Spaces() {
         {spaces.data?.map((s) => (
           <Link key={s.id} to="/app/spaces/$spaceId" params={{ spaceId: s.id }}
             className={cn("group rounded-3xl p-6 transition-transform duration-200 hover:-translate-y-0.5", s.mode === "friendship" ? "bg-friend-tint" : "bg-collab-tint")}>
-            <span className={cn("text-xs font-semibold uppercase tracking-widest", s.mode === "friendship" ? "text-friend" : "text-collab")}>{MODE_LABEL[s.mode]}</span>
+            <span className={cn("text-xs font-semibold uppercase tracking-widest", s.mode === "friendship" ? "text-friend" : "text-collab")}>{MODE_LABEL[s.mode]}{s.kind === "meetup" && " · Meetup"}</span>
             <h2 className="mt-3 text-2xl font-semibold">{s.name}</h2>
             <p className="mt-2 text-sm text-foreground/75">{s.description}</p>
             <p className="mt-5 inline-flex items-center gap-1.5 text-sm font-semibold"><Users className="h-4 w-4" strokeWidth={1.5} /> {s.member_count ?? 1} members</p>
