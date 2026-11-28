@@ -3,6 +3,7 @@ import { useQueryClient } from "@tanstack/react-query";
 import { useEffect, useRef, useState } from "react";
 import { Wordmark } from "@/components/see/Wordmark";
 import { api } from "@/lib/api";
+import { endDemo } from "@/lib/demo";
 
 export const Route = createFileRoute("/verify-email")({
   validateSearch: (s: Record<string, unknown>): { token?: string } => (typeof s["token"] === "string" ? { token: s["token"] } : {}),
@@ -22,6 +23,9 @@ function VerifyEmail() {
     sent.current = true;
     // Take the token out of the address bar, so it doesn't stay in history.
     window.history.replaceState(null, "", "/verify-email");
+    // The link is for a real account: if this browser was in the test account, leave it,
+    // otherwise the request would go to the test account and fail.
+    endDemo();
     api("/auth/verify-email", { method: "POST", body: { token } })
       .then(() => { qc.removeQueries({ queryKey: ["me"] }); setState("done"); })
       .catch((e: unknown) => { setError(e instanceof Error ? e.message : ""); setState("failed"); });

@@ -208,14 +208,30 @@ export function createDb(pool: pg.Pool) {
   }
 
   // ---------- Email links ----------
-  /** Stores a one-time link token (its hash). Older unused links of the same kind stop working. */
+  /** True if this confirmation link belongs to an account whose email is already confirmed. */
+  async function isConfirmedByLink(tokenHash: string): Promise<boolean> {
+    const { rowCount } = await q(
+      `SELECT 1 FROM email_tokens t JOIN users u ON u.id = t.user_id
+       WHERE t.token_hash = $1 AND t.purpose = 'verify_email' AND u.email_verified_at IS NOT NULL
+         AND lower(u.email) = lower(t.email)`,
+      [tokenHash],
+    );
+    return (rowCount ?? 0) > 0;
+  }
+
+  /**
+   * Stores a one-time link token (its hash). A new reset link cancels older ones; confirmation
+   * links all keep working until they expire, so an earlier email still works after "Send it again".
+   */
   async function issueEmailToken(input: { tokenHash: string; userId: string; email: string; purpose: EmailTokenPurpose; minutes: number }) {
     await withTx(async (client) => {
-      await q(
-        `UPDATE email_tokens SET used_at = now() WHERE user_id = $1 AND purpose = $2 AND used_at IS NULL`,
-        [input.userId, input.purpose],
-        client,
-      );
+      if (input.purpose === "reset_password") {
+        await q(
+          `UPDATE email_tokens SET used_at = now() WHERE user_id = $1 AND purpose = $2 AND used_at IS NULL`,
+          [input.userId, input.purpose],
+          client,
+        );
+      }
       await q(
         `INSERT INTO email_tokens (token_hash, user_id, purpose, email, expires_at)
          VALUES ($1, $2, $3, $4, now() + make_interval(mins => $5))`,
@@ -330,7 +346,7 @@ export function createDb(pool: pg.Pool) {
               (SELECT count(*)::int
                FROM space_members sm
                JOIN spaces s ON s.id = sm.space_id
-               WHERE sm.user_id = u.id AND s.mode = $1 AND NOT s.is_demo AND s.status = 'active') AS active_spaces
+               WHERE sm.user_id = u.id AND s.mode = $1 AND NOT s.is_demo AND s.kind = 'group' AND s.status = 'active') AS active_spaces
        FROM users u
        WHERE u.onboarded = true
          AND $1 = ANY(u.intentions)
@@ -567,6 +583,28 @@ export function createDb(pool: pg.Pool) {
 
       return { added: true };
     });
+  }
+
+  async function getSpaceKind(spaceId: string): Promise<"group" | "meetup" | null> {
+    const { rows } = await q<{ kind: "group" | "meetup" }>(`SELECT kind FROM spaces WHERE id = $1`, [spaceId]);
+    return rows[0]?.kind ?? null;
+  }
+
+  /**
+   * Keeps a meetup's chat in step with its RSVPs: people going are members, others aren't.
+   * Going again after leaving the chat brings the person back.
+   */
+  async function syncMeetupChatMember(meetupId: string, userId: string, going: boolean, client: Queryable) {
+    const { rows } = await q<{ chat_space_id: string | null }>(`SELECT chat_space_id FROM meetups WHERE id = $1`, [meetupId], client);
+    const chatId = rows[0]?.chat_space_id;
+    if (!chatId) return null;
+    if (going) {
+      await q(`DELETE FROM space_exits WHERE space_id = $1 AND user_id = $2`, [chatId, userId], client);
+      await q(`INSERT INTO space_members (space_id, user_id) VALUES ($1, $2) ON CONFLICT DO NOTHING`, [chatId, userId], client);
+    } else {
+      await q(`DELETE FROM space_members WHERE space_id = $1 AND user_id = $2`, [chatId, userId], client);
+    }
+    return chatId;
   }
 
   /** Leave a Space voluntarily; records the exit so automatic assignment never re-adds the user. */
@@ -976,6 +1014,29 @@ export function createDb(pool: pg.Pool) {
         client,
       );
 
+      // An open feed meetup gets its own chat for the people going.
+      let chatSpace: { id: string; name: string; mode: Mode } | null = null;
+      if (!input.spaceId) {
+        const when = new Date(input.startsAt).toLocaleString("en-GB", {
+          timeZone: "Asia/Tbilisi", weekday: "short", day: "numeric", month: "short", hour: "2-digit", minute: "2-digit",
+        });
+        const { rows: spaceRows } = await q<{ id: string; name: string; mode: Mode }>(
+          `INSERT INTO spaces (name, mode, description, city, kind, max_members)
+           VALUES ($1, $2, $3, $4, 'meetup', $5) RETURNING id, name, mode`,
+          [input.title.slice(0, 120), input.intention, `${input.venueName} · ${when}`.slice(0, 500), input.city, input.maxSeats],
+          client,
+        );
+        const chatRow = spaceRows[0]!;
+        chatSpace = chatRow;
+        await q(`UPDATE meetups SET chat_space_id = $1 WHERE id = $2`, [chatRow.id, created.id], client);
+        await q(`INSERT INTO space_members (space_id, user_id) VALUES ($1, $2)`, [chatRow.id, input.creatorId], client);
+        await q(
+          `INSERT INTO messages (space_id, user_id, kind, body) VALUES ($1, NULL, 'guide', $2)`,
+          [chatRow.id, `Chat for everyone going to ${input.title} at ${input.venueName}, ${when}.`.slice(0, LIMITS.message)],
+          client,
+        );
+      }
+
       let chatMessage: {
         id: string;
         space_id: string;
@@ -1009,7 +1070,7 @@ export function createDb(pool: pg.Pool) {
       }
 
       const meetup = await getMeetupDetail(created.id, input.creatorId, client);
-      return { meetup, chatMessage };
+      return { meetup, chatMessage, chatSpace };
     });
   }
 
@@ -1072,6 +1133,7 @@ export function createDb(pool: pg.Pool) {
         [meetupId, userId, status],
         client,
       );
+      await syncMeetupChatMember(meetupId, userId, status === "going", client);
 
       return { ok: true, meetup: await getMeetupDetail(meetupId, userId, client) };
     });
@@ -1113,6 +1175,7 @@ export function createDb(pool: pg.Pool) {
         [meetupId, userId],
         client,
       );
+      await syncMeetupChatMember(meetupId, userId, true, client);
 
       return { ok: true, meetup: await getMeetupDetail(meetupId, userId, client) };
     });
@@ -1129,6 +1192,7 @@ export function createDb(pool: pg.Pool) {
     resetPassword,
     issueEmailToken,
     useEmailToken,
+    isConfirmedByLink,
     createSession,
     getSessionUserId,
     deleteSession,
@@ -1146,6 +1210,7 @@ export function createDb(pool: pg.Pool) {
     createSpace,
     addMemberToSpace,
     removeMemberFromSpace,
+    getSpaceKind,
     clearSpaceChatForUser,
     upsertMatchRequest,
     listPendingMatchRequests,

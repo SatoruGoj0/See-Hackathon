@@ -42,6 +42,10 @@
 - A Space is a `spaces` row; members are `space_members` rows.
 - A member can leave a Space; `space_exits` remembers it and nothing adds them back to that Space.
 - A member can clear the chat for themselves (`space_members.cleared_at`); others still see it.
+- An open feed meetup has its own chat: a Space with `kind = 'meetup'` (`meetups.chat_space_id`).
+  Going to the meetup adds you, cancelling removes you, going again after leaving brings you back.
+  Meetups planned inside a group Space use that Space's chat. The matching engine ignores meetup chats.
+- Feed meetups follow the Friendship / Collaboration switch, like posts.
 - Dropping an intention in the profile doesn't remove anyone from a Space.
 
 ## Test account
