@@ -395,7 +395,7 @@ export function validateGroundedSuggestions(
   return validated.slice(0, 3);
 }
 
-/** Creates the SEEGuide AI Venue & Event Concierge service. */
+/** Creates the SEE Guide AI Venue & Event Concierge service. */
 export function createConcierge(llm: LlmConfig, http: typeof fetch = fetch) {
   async function suggestSpaceMeetups(input: {
     space: { id: string; name: string; mode: Mode; city?: string | null; match_score?: number | null; recommended_partners?: PartnerVenue[] };
@@ -472,7 +472,7 @@ export function createConcierge(llm: LlmConfig, http: typeof fetch = fetch) {
 
     if (llm.provider && llm.apiKey && (partnerMap.size > 0 || eventMap.size > 0)) {
       const systemPrompt =
-        "You are SEEGuide, a friendly Tbilisi meetup concierge for 4-6 person micro-groups. " +
+        "You are SEE Guide, a friendly Tbilisi meetup concierge for 4-6 person micro-groups. " +
         "Select ONLY 2 or 3 options from the provided verified partners and events. NEVER invent a venue, address, or event ID. " +
         'Return strict JSON: {"suggestions":[{"suggestion_type":"venue"|"event","partner_id":"...","event_id":"..."|null,"title":"...","venue_name":"...","venue_address":"...","district":"...","suggested_starts_at":"ISO-8601","why_it_fits":"1-2 sentences referencing shared hooks/districts","suggested_activity":"short activity"}]}.';
 
@@ -498,7 +498,7 @@ export function createConcierge(llm: LlmConfig, http: typeof fetch = fetch) {
           suggestions = [...grounded, ...extra].slice(0, 3);
         }
       } catch (err) {
-        console.warn("SEEGuide LLM synthesis failed, using smart_fallback:", err instanceof Error ? err.message : err);
+        console.warn("SEE Guide LLM synthesis failed, using smart_fallback:", err instanceof Error ? err.message : err);
       }
     }
 

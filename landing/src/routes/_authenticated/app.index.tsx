@@ -135,9 +135,9 @@ function Feed() {
       {tab === "meetups" ? (
         <div role="tabpanel" aria-label="IRL Meetups" className="pt-4">
           {recommendations.data && recommendations.data.length > 0 && (
-            <section aria-label="Recommended for You by SEEGuide" className="mb-5 rounded-3xl border border-border bg-tint/45 p-4">
+            <section aria-label="Recommended for You by SEE Guide" className="mb-5 rounded-3xl border border-border bg-tint/45 p-4">
               <p className="flex items-center gap-1.5 text-xs font-semibold uppercase tracking-widest text-primary">
-                <Sparkle className="h-3.5 w-3.5" strokeWidth={1.75} /> Recommended for You by SEEGuide
+                <Sparkle className="h-3.5 w-3.5" strokeWidth={1.75} /> Recommended for You by SEE Guide
               </p>
               <div className="mt-3 grid gap-3 sm:grid-cols-2">
                 {recommendations.data.map((rec: FeedRecommendation) => (

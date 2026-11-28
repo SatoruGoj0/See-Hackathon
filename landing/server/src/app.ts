@@ -702,7 +702,7 @@ export function createApp(cfg: AppConfig) {
     return c.json({ ok: true });
   });
 
-  // ---------- SEEGuide AI Concierge ----------
+  // ---------- SEE Guide AI Concierge ----------
   app.post("/spaces/:id/ai-meetup-suggestions", async (c) => {
     const spaceId = c.req.param("id");
     if (!(await db.isSpaceMember(spaceId, uid(c)))) return notFound(c);
@@ -737,7 +737,7 @@ export function createApp(cfg: AppConfig) {
         spaceId,
         userId: null,
         kind: "guide",
-        body: `SEEGuide idea: ${top.title} at ${top.venue_name} (${top.district}). ${top.why_it_fits}`,
+        body: `SEE Guide idea: ${top.title} at ${top.venue_name} (${top.district}). ${top.why_it_fits}`,
       });
       postedMessageId = msg.id;
       if (chat.isConfigured) {

@@ -86,7 +86,7 @@ export function SeeGuideMeetupSuggestions({
       }),
     onSuccess: async () => {
       await qc.invalidateQueries({ queryKey: ["messages", spaceId] });
-      toast.success("Shared SEEGuide's top suggestion in chat");
+      toast.success("Shared SEE Guide's top suggestion in chat");
     },
     onError: (e) => toast.error(e instanceof Error ? e.message : "Could not share suggestion"),
   });
@@ -99,7 +99,7 @@ export function SeeGuideMeetupSuggestions({
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div>
           <p className="flex items-center gap-1.5 text-xs font-semibold uppercase tracking-widest text-primary">
-            <Sparkle className="h-3.5 w-3.5" strokeWidth={1.75} /> SEEGuide Suggests
+            <Sparkle className="h-3.5 w-3.5" strokeWidth={1.75} /> SEE Guide Suggests
           </p>
           {hooks.length > 0 && (
             <p className="mt-0.5 text-xs text-muted-foreground">
@@ -135,7 +135,7 @@ export function SeeGuideMeetupSuggestions({
         <p className="mt-3 text-xs text-muted-foreground">Finding the best Tbilisi spots & events for your Space…</p>
       )}
       {suggestions.isError && (
-        <p className="mt-3 text-xs text-destructive">Couldn't load SEEGuide meetup ideas right now.</p>
+        <p className="mt-3 text-xs text-destructive">Couldn't load SEE Guide meetup ideas right now.</p>
       )}
 
       {items.length > 0 && (
@@ -151,7 +151,7 @@ export function SeeGuideMeetupSuggestions({
                     {s.suggestion_type === "event" ? "Tbilisi Event" : "Partner Spot"}
                   </span>
                   <span className="rounded-full bg-muted px-2 py-0.5 text-[11px] font-medium text-muted-foreground">
-                    {s.source === "ai" ? "AI Pick" : "SEEGuide Pick"}
+                    {s.source === "ai" ? "AI Pick" : "SEE Guide Pick"}
                   </span>
                 </div>
                 <h4 className="mt-2 font-sans text-sm font-semibold leading-snug">{s.title}</h4>

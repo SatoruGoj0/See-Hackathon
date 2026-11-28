@@ -832,7 +832,7 @@ describe("SEE API", { skip: !DB && "set TEST_DATABASE_URL to run API tests" }, (
     assert.ok(syncAllCalls.some((c) => c.url.endsWith("/api/v1/users") && c.body.user_id === uid && c.body.status === "waiting"));
     assert.ok(syncAllCalls.some((c) => c.url.endsWith("/rooms/sync")));
 
-    // Chat VPS posts a SEEGuide message via internal API
+    // Chat VPS posts a SEE Guide message via internal API
     const guideMsg = await wired.request(`/api/internal/spaces/${realSpace.id}/messages`, {
       method: "POST",
       headers: { "x-internal-key": "secret-key-123", "content-type": "application/json" },
@@ -1216,7 +1216,7 @@ describe("SEE API", { skip: !DB && "set TEST_DATABASE_URL to run API tests" }, (
     assert.equal(aiJson.suggestions[0].source, "ai");
     assert.equal(aiJson.suggestions[0].venue_name, "Stamba Roastery");
     assert.equal(aiJson.suggestions[1].event_id, "evt-terminal-mvp-sprint");
-    assert.ok(aiJson.posted_message_id, "top suggestion posted as SEEGuide chat message");
+    assert.ok(aiJson.posted_message_id, "top suggestion posted as SEE Guide chat message");
 
     // 1-click schedule the AI suggestion via POST /api/meetups
     const pick = aiJson.suggestions[0];

@@ -5,8 +5,8 @@ import type { Me } from "@/lib/see";
 
 const STEPS = [
   { title: "Your Space", body: "Everyone in this Space sees the chat. Say hello." },
-  { title: "SEEGuide, meetups and games", body: "They're in the panel next to the chat. On a phone, tap More at the top to open it." },
-  { title: "Plan a meetup", body: "Tap the calendar next to the message box, or ask SEEGuide for ideas in the panel." },
+  { title: "SEE Guide, meetups and games", body: "They're in the panel next to the chat. On a phone, tap More at the top to open it." },
+  { title: "Plan a meetup", body: "Tap the calendar next to the message box, or ask SEE Guide for ideas in the panel." },
   { title: "Space menu", body: "To leave the Space or clear the chat for yourself, open the ⋯ menu at the top." },
 ];
 

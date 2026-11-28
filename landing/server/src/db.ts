@@ -479,7 +479,7 @@ export function createDb(pool: pg.Pool) {
 
   /**
    * Creates a real (or demo) Space with matched members, compatibility metadata, optional
-   * SEEGuide welcome message, and member intros, all in one atomic transaction.
+   * SEE Guide welcome message, and member intros, all in one atomic transaction.
    */
   async function createSpace(input: CreateSpaceInput) {
     return withTx(async (client) => {

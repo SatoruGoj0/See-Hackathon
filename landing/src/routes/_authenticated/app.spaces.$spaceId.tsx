@@ -35,14 +35,14 @@ export const Route = createFileRoute("/_authenticated/app/spaces/$spaceId")({
 
 type PanelTab = "guide" | "meetups" | "games" | "people";
 const PANEL_TABS: { key: PanelTab; label: string }[] = [
-  { key: "guide", label: "SEEGuide" },
+  { key: "guide", label: "SEE Guide" },
   { key: "meetups", label: "Meetups" },
   { key: "games", label: "Games" },
   { key: "people", label: "People" },
 ];
 
 /**
- * A Space is chat first. Everything else (SEEGuide, meetups, games, members) lives in a panel:
+ * A Space is chat first. Everything else (SEE Guide, meetups, games, members) lives in a panel:
  * beside the chat on wide screens, in a sheet from the bottom on phones.
  */
 function SpacePage() {
@@ -98,7 +98,7 @@ function SpacePage() {
             <p className="truncate text-xs text-muted-foreground">{members.length} {members.length === 1 ? "member" : "members"} · {MODE_LABEL[s.mode]}</p>
           </div>
         </button>
-        <button type="button" onClick={() => openPanel("guide")} aria-label="SEEGuide, meetups and games"
+        <button type="button" onClick={() => openPanel("guide")} aria-label="SEE Guide, meetups and games"
           className="inline-flex h-11 shrink-0 items-center gap-1.5 rounded-full px-3 text-sm font-semibold text-primary hover:bg-muted lg:hidden">
           <PanelRight className="h-5 w-5" strokeWidth={1.5} />
           <span>More</span>
@@ -116,7 +116,7 @@ function SpacePage() {
 
       <Dialog open={sheetOpen} onOpenChange={setSheetOpen}>
         <DialogContent className="bottom-0 left-0 top-auto flex h-[85dvh] max-w-none translate-x-0 translate-y-0 flex-col gap-0 rounded-t-3xl border-x-0 border-b-0 p-0 data-[state=closed]:slide-out-to-bottom data-[state=open]:slide-in-from-bottom data-[state=closed]:zoom-out-100 data-[state=open]:zoom-in-100 sm:rounded-b-none lg:hidden">
-          <DialogTitle className="sr-only">{s.name}: SEEGuide, meetups, games and people</DialogTitle>
+          <DialogTitle className="sr-only">{s.name}: SEE Guide, meetups, games and people</DialogTitle>
           <div className={cn("flex min-h-0 flex-1 flex-col", s.mode === "friendship" ? "theme-friendship" : "theme-collaboration")}>
             {/* Room on the right for the sheet's close button */}
             <p className="flex h-14 shrink-0 items-center truncate pl-5 pr-14 font-semibold">{s.name}</p>
@@ -301,7 +301,7 @@ function Chat({ spaceId, onPlanMeetup, onOpenMeetups }: { spaceId: string; onPla
             const by = m.user_id ? resolveAuthor(authors, m.user_id).name : null;
             return (
               <div key={m.id} className="mx-auto max-w-[92%] rounded-2xl bg-tint px-4 py-3 text-sm">
-                <p className="flex items-center gap-1.5 text-xs font-semibold text-primary"><Sparkle className="h-3.5 w-3.5" strokeWidth={1.5} /> SEEGuide{by && ` · shared by ${by}`}</p>
+                <p className="flex items-center gap-1.5 text-xs font-semibold text-primary"><Sparkle className="h-3.5 w-3.5" strokeWidth={1.5} /> SEE Guide{by && ` · shared by ${by}`}</p>
                 <p className="mt-1 leading-relaxed">{m.body}</p>
               </div>
             );
@@ -413,7 +413,7 @@ function GuideTab({
       ) : (
         <div className="flex flex-col gap-2">
           <button onClick={() => setIdeas(true)} className="inline-flex h-11 items-center justify-center gap-2 rounded-full border border-border bg-card text-sm font-semibold text-primary hover:bg-muted">
-            <Sparkle className="h-4 w-4" strokeWidth={1.75} /> Meetup ideas from SEEGuide
+            <Sparkle className="h-4 w-4" strokeWidth={1.75} /> Meetup ideas from SEE Guide
           </button>
           <button onClick={() => onPlanMeetup(null)} className="h-11 rounded-full text-sm font-semibold text-muted-foreground hover:bg-muted hover:text-foreground">
             Plan your own meetup
@@ -434,7 +434,7 @@ function MeetupsTab({ spaceId, onPlanMeetup }: { spaceId: string; onPlanMeetup: 
       </button>
       {meetups.isPending && <p className="text-sm text-muted-foreground">Loading meetups…</p>}
       {meetups.isError && <p className="text-sm text-destructive">Couldn't load meetups.</p>}
-      {meetups.isSuccess && items.length === 0 && <p className="text-sm text-muted-foreground">No meetups yet. Plan one, or ask SEEGuide for ideas.</p>}
+      {meetups.isSuccess && items.length === 0 && <p className="text-sm text-muted-foreground">No meetups yet. Plan one, or ask SEE Guide for ideas.</p>}
       {items.map((m) => <MeetupCard key={m.id} meetup={m} authors={meetups.data?.authors} compact />)}
     </div>
   );
