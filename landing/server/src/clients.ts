@@ -242,7 +242,7 @@ export function createMatchingClient(cfg: RemoteServiceConfig, http: typeof fetc
     | { ok: false; status: number; error: string }
   > {
     if (!cfg.url) return { ok: false, status: 503, error: "Service not configured" };
-    const envMin = Number(process.env["MATCHING_MIN_GROUP_SIZE"] || 4);
+    const envMin = Number(process.env["MATCHING_MIN_GROUP_SIZE"] || 2);
     const minSize = clampGroupSize(opts.minGroupSize ?? envMin, 2, 6);
     const maxSize = clampGroupSize(opts.maxGroupSize ?? 6, minSize, 6);
 

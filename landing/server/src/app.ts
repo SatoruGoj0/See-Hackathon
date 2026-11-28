@@ -468,20 +468,23 @@ export function createApp(cfg: AppConfig) {
 
   // ---------- Matching Queue ----------
   app.post("/matching/request", async (c) => {
-    const parsed = parseMatchRequest(await body(c));
+    const rawBody = await body(c);
+    const parsed = parseMatchRequest(rawBody);
     if (!parsed.ok) return bad(c, parsed);
     const me = await db.getUserById(uid(c));
     if (!me) return c.json({ error: "unauthorized" }, 401);
     if (!normalizeIntentions(me.intentions).includes(parsed.value.mode)) {
       return c.json({ error: "Choose this intention in your profile first" }, 403);
     }
+    const rawObj = rawBody && typeof rawBody === "object" && !Array.isArray(rawBody) ? (rawBody as Record<string, unknown>) : {};
+    const explicitMinSize = rawObj["min_group_size"] !== undefined ? parsed.value.min_group_size : undefined;
     const request = await db.upsertMatchRequest(uid(c), parsed.value.mode, {
-      minGroupSize: parsed.value.min_group_size,
+      minGroupSize: explicitMinSize,
       maxGroupSize: parsed.value.max_group_size,
     });
     const matchedSpaces = await assignSpacesForUser(uid(c), {
       mode: parsed.value.mode,
-      minGroupSize: parsed.value.min_group_size,
+      minGroupSize: explicitMinSize,
       maxGroupSize: parsed.value.max_group_size,
     });
     return c.json({

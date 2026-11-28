@@ -80,24 +80,42 @@ describe("createMatchingClient", () => {
       { url: "http://matching.internal:8000", apiKey: "k", timeoutMs: 2000 },
       mockFetch,
     );
+    const defaultRes = await client.requestMatch(sampleUser);
+    assert.equal(defaultRes.ok, true);
+    assert.equal(calls[0]!.url, "http://matching.internal:8000/api/v1/users");
+    assert.equal(calls[1]!.url, "http://matching.internal:8000/api/v1/spaces/match");
+    assert.equal(calls[1]!.body.min_size, 2, "defaults min_size to 2 when MATCHING_MIN_GROUP_SIZE is unset");
+    assert.equal(calls[1]!.body.max_size, 6, "defaults max_size to 6");
+
+    const prevEnvMin = process.env["MATCHING_MIN_GROUP_SIZE"];
+    process.env["MATCHING_MIN_GROUP_SIZE"] = "3";
+    try {
+      const envRes = await client.requestMatch(sampleUser);
+      assert.equal(envRes.ok, true);
+      assert.equal(calls[3]!.body.min_size, 3, "respects MATCHING_MIN_GROUP_SIZE when configured");
+    } finally {
+      if (prevEnvMin === undefined) delete process.env["MATCHING_MIN_GROUP_SIZE"];
+      else process.env["MATCHING_MIN_GROUP_SIZE"] = prevEnvMin;
+    }
+
     const res = await client.requestMatch(sampleUser, { minGroupSize: 1, maxGroupSize: 9 });
     assert.equal(res.ok, true);
     if (!res.ok) return;
 
-    assert.equal(calls.length, 2);
-    assert.equal(calls[0]!.url, "http://matching.internal:8000/api/v1/users");
-    assert.equal(calls[0]!.body.user_id, sampleUser.id);
-    assert.equal(calls[0]!.body.name, "Nika");
-    assert.equal(calls[0]!.body.intention, "collaboration");
-    assert.equal(calls[0]!.body.status, "waiting");
-    assert.equal(calls[0]!.body.district, "Vera");
-    assert.deepEqual(calls[0]!.body.languages, ["en", "ka"]);
-    assert.equal(calls[0]!.body.segment, "entrepreneur_builder");
+    assert.equal(calls.length, 6);
+    assert.equal(calls[4]!.url, "http://matching.internal:8000/api/v1/users");
+    assert.equal(calls[4]!.body.user_id, sampleUser.id);
+    assert.equal(calls[4]!.body.name, "Nika");
+    assert.equal(calls[4]!.body.intention, "collaboration");
+    assert.equal(calls[4]!.body.status, "waiting");
+    assert.equal(calls[4]!.body.district, "Vera");
+    assert.deepEqual(calls[4]!.body.languages, ["en", "ka"]);
+    assert.equal(calls[4]!.body.segment, "entrepreneur_builder");
 
-    assert.equal(calls[1]!.url, "http://matching.internal:8000/api/v1/spaces/match");
-    assert.equal(calls[1]!.body.min_size, 2, "min_size clamped to 2..6");
-    assert.equal(calls[1]!.body.max_size, 6, "max_size clamped to 2..6");
-    assert.equal(calls[1]!.body.dry_run, false);
+    assert.equal(calls[5]!.url, "http://matching.internal:8000/api/v1/spaces/match");
+    assert.equal(calls[5]!.body.min_size, 2, "min_size clamped to 2..6");
+    assert.equal(calls[5]!.body.max_size, 6, "max_size clamped to 2..6");
+    assert.equal(calls[5]!.body.dry_run, false);
 
     assert.equal(res.data.spaces.length, 1);
     const s = res.data.spaces[0]!;

@@ -118,9 +118,13 @@ describe("matching & meetup parsers", () => {
     assert.equal(parseMatchRequest({ mode: "other" }).ok, false);
     assert.equal(parseMatchRequest({ mode: "friendship", min_group_size: 1 }).ok, false);
     assert.equal(parseMatchRequest({ mode: "friendship", min_group_size: 5, max_group_size: 4 }).ok, false);
+    assert.deepEqual(parseMatchRequest({ mode: "friendship", min_group_size: 2, max_group_size: 6 }), {
+      ok: true,
+      value: { mode: "friendship", min_group_size: 2, max_group_size: 6 },
+    });
     assert.deepEqual(parseMatchRequest({ mode: "collaboration" }), {
       ok: true,
-      value: { mode: "collaboration", min_group_size: 4, max_group_size: 6 },
+      value: { mode: "collaboration", min_group_size: 2, max_group_size: 6 },
     });
   });
 

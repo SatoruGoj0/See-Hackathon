@@ -316,7 +316,7 @@ export function parseMatchRequest(
   const b = asInput(input);
   const mode = b["mode"];
   if (!isMode(mode)) return err("Choose friendship or collaboration");
-  const minRaw = b["min_group_size"] === undefined ? 4 : Number(b["min_group_size"]);
+  const minRaw = b["min_group_size"] === undefined ? 2 : Number(b["min_group_size"]);
   const maxRaw = b["max_group_size"] === undefined ? 6 : Number(b["max_group_size"]);
   if (!Number.isInteger(minRaw) || minRaw < 2 || minRaw > 6) return err("Minimum group size must be 2 to 6");
   if (!Number.isInteger(maxRaw) || maxRaw < minRaw || maxRaw > 6) return err("Maximum group size must be between minimum and 6");

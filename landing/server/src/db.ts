@@ -648,7 +648,8 @@ export function createDb(pool: pg.Pool) {
   ) {
     const user = await getUserById(userId);
     if (!user) return null;
-    const minSize = opts.minGroupSize ?? 4;
+    const envMin = Number(process.env["MATCHING_MIN_GROUP_SIZE"] || 2);
+    const minSize = opts.minGroupSize ?? (Number.isInteger(envMin) && envMin >= 2 && envMin <= 6 ? envMin : 2);
     const maxSize = opts.maxGroupSize ?? 6;
     const { rows } = await q(
       `INSERT INTO match_requests (user_id, mode, interests, city, connect_internationally, min_group_size, max_group_size, status)

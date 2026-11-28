@@ -137,7 +137,7 @@ function Spaces() {
                 {MODE_LABEL[queuedMode]} matching pool
               </p>
               <p className="mt-0.5 text-sm text-muted-foreground">
-                You're in the matching pool — we'll form your 4–6 person Space as soon as enough compatible people in your city join.
+                You're in the matching pool — we'll form your 2–6 person Space as soon as enough compatible people in your city join.
               </p>
             </div>
           </div>
@@ -171,7 +171,7 @@ function Spaces() {
           <div className="max-w-lg">
             <h2 className="text-xl font-semibold">Ready to meet your micro-group?</h2>
             <p className="mt-2 text-sm text-muted-foreground">
-              We match you into a 4–6 person {MODE_LABEL[selectedMode].toLowerCase()} Space based on shared interests, values, and location.
+              We match you into a 2–6 person {MODE_LABEL[selectedMode].toLowerCase()} Space based on shared interests, values, and location.
             </p>
             <div className="mt-5 flex flex-wrap items-center gap-3">
               <IntentionPicker intentions={availableIntentions} selected={selectedMode} onSelect={setChosenMode} />
