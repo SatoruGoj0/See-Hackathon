@@ -34,6 +34,7 @@ import { createConcierge } from "./concierge.ts";
 import type { ChatServiceConfig, LlmConfig, RemoteServiceConfig } from "./config.ts";
 import { createDb, type EmailTokenPurpose } from "./db.ts";
 import { logMailer, resetPasswordMessage, verifyEmailMessage, type Mailer } from "./email.ts";
+import { cleanJpeg } from "./avatars.ts";
 import { createInternalRoutes } from "./internal.ts";
 import { AttemptLimiter } from "./limiter.ts";
 import { hashPassword, verifyPassword } from "./passwords.ts";
@@ -84,6 +85,8 @@ export function createApp(cfg: AppConfig) {
   const resetByEmail = new AttemptLimiter(3, 60 * 60_000);
   const resetByIp = new AttemptLimiter(10, 60 * 60_000);
   const verifyResendByUser = new AttemptLimiter(3, 60 * 60_000);
+  // Profile photos: 20 uploads per user an hour.
+  const avatarByUser = new AttemptLimiter(20, 60 * 60_000);
 
   const db = createDb(cfg.pool);
   const matching = createMatchingClient(cfg.matching ?? { url: null, apiKey: null, timeoutMs: 5_000 }, http);
@@ -116,7 +119,11 @@ export function createApp(cfg: AppConfig) {
   });
   app.notFound((c) => c.json({ error: "not found" }, 404));
 
-  app.use("*", bodyLimit({ maxSize: 64 * 1024, onError: (c) => c.json({ error: "Request too large" }, 413) }));
+  // Requests are small JSON, except a profile photo upload.
+  const tooLarge = (c: C) => c.json({ error: "Request too large" }, 413);
+  const jsonLimit = bodyLimit({ maxSize: 64 * 1024, onError: tooLarge });
+  const photoLimit = bodyLimit({ maxSize: LIMITS.avatarBytes, onError: (c) => c.json({ error: "The photo is too large" }, 413) });
+  app.use("*", (c, next) => (c.req.path === "/api/me/avatar" ? photoLimit(c, next) : jsonLimit(c, next)));
 
   // CORS + CSRF protection: browser requests from configured app origins get CORS headers;
   // state-changing requests from unknown origins are rejected with 403.
@@ -482,6 +489,40 @@ export function createApp(cfg: AppConfig) {
     verifyResendByUser.fail(me);
     await sendVerification(me, user.email);
     return c.json({ ok: true });
+  });
+
+  // ---------- Profile photo ----------
+  /** The body is the JPEG itself (Content-Type: image/jpeg). Metadata is removed before saving. */
+  app.post("/me/avatar", async (c) => {
+    const me = uid(c);
+    if (c.req.header("content-type")?.split(";")[0]?.trim() !== "image/jpeg") {
+      return c.json({ error: "Upload a JPEG image" }, 415);
+    }
+    if (avatarByUser.blocked(me)) return c.json({ error: "Too many uploads. Try again in an hour." }, 429);
+    avatarByUser.fail(me);
+    const image = cleanJpeg(new Uint8Array(await c.req.arrayBuffer()));
+    if (!image) return c.json({ error: "This photo can't be used. Try another one." }, 400);
+    return c.json({ avatar_url: await db.setAvatar(me, image) });
+  });
+
+  app.delete("/me/avatar", async (c) => {
+    await db.removeAvatar(uid(c));
+    return c.json({ ok: true });
+  });
+
+  /** Photos are visible to signed-in members, like names in feeds and Spaces. */
+  app.get("/avatars/:id", async (c) => {
+    const id = c.req.param("id");
+    if (!UUID_RE.test(id)) return notFound(c);
+    const image = await db.getAvatar(id);
+    if (!image) return notFound(c);
+    return c.body(new Uint8Array(image), 200, {
+      "Content-Type": "image/jpeg",
+      "X-Content-Type-Options": "nosniff",
+      "Content-Security-Policy": "default-src 'none'; sandbox",
+      // The URL carries a version, so a changed photo gets a new URL.
+      "Cache-Control": "private, max-age=31536000, immutable",
+    });
   });
 
   app.patch("/me", async (c) => {
