@@ -256,6 +256,22 @@ export function createDb(pool: pg.Pool) {
     await q(`DELETE FROM sessions WHERE token = $1`, [tokenHash]);
   }
 
+  async function createNativeAuthCode(tokenHash: string, userId: string) {
+    await q(`DELETE FROM sessions WHERE expires_at < now()`);
+    await q(
+      `INSERT INTO sessions (token, user_id, expires_at) VALUES ($1, $2, now() + interval '5 minutes')`,
+      [tokenHash, userId],
+    );
+  }
+
+  async function consumeNativeAuthCode(tokenHash: string): Promise<string | null> {
+    const { rows } = await q<{ user_id: string }>(
+      `DELETE FROM sessions WHERE token = $1 AND expires_at > now() RETURNING user_id`,
+      [tokenHash],
+    );
+    return rows[0]?.user_id ?? null;
+  }
+
   // ---------- Users & Profiles ----------
   async function getUserById(userId: string): Promise<UserRecord | null> {
     const { rows } = await q(
@@ -1097,6 +1113,8 @@ export function createDb(pool: pg.Pool) {
     createSession,
     getSessionUserId,
     deleteSession,
+    createNativeAuthCode,
+    consumeNativeAuthCode,
     getUserById,
     getUsersByIds,
     updateUserProfile,

@@ -300,10 +300,52 @@ export function createApp(cfg: AppConfig) {
   });
 
   // ---------- Google OAuth ----------
+  const NATIVE_APP_SCHEME = "com.getseeapp.see";
+  const nativeBridgePage = (deepLink: string, ok: boolean) => {
+    const title = ok ? "Signed in to SEE" : "Google sign-in didn't complete";
+    const body = ok
+      ? "Returning you to the SEE app. If it doesn't open automatically, tap below."
+      : "Tap below to return to the SEE app and try again.";
+    const label = ok ? "Open SEE" : "Return to SEE";
+    const safeHref = deepLink.replace(/&/g, "&amp;").replace(/"/g, "&quot;");
+    return `<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width,initial-scale=1" />
+  <meta name="referrer" content="no-referrer" />
+  <meta http-equiv="refresh" content="0;url=${safeHref}" />
+  <title>${title}</title>
+  <style>
+    body{margin:0;min-height:100vh;display:flex;align-items:center;justify-content:center;background:#f4efe4;color:#1f2321;font-family:system-ui,-apple-system,sans-serif;padding:24px}
+    .card{max-width:360px;width:100%;background:#fffdf9;border:1px solid #e5ded0;border-radius:24px;padding:28px;text-align:center;box-shadow:0 8px 24px rgba(31,35,33,.06)}
+    h1{margin:0 0 8px;font-size:20px}
+    p{margin:0 0 20px;font-size:14px;line-height:1.5;color:#5a605c}
+    a{display:inline-block;width:100%;box-sizing:border-box;background:#1f2321;color:#fffdf9;text-decoration:none;font-weight:600;font-size:15px;padding:14px 20px;border-radius:999px}
+  </style>
+</head>
+<body>
+  <div class="card">
+    <h1>${title}</h1>
+    <p>${body}</p>
+    <a href="${safeHref}">${label}</a>
+  </div>
+  <script>window.location.replace(${JSON.stringify(deepLink)});</script>
+</body>
+</html>`;
+  };
+
   app.get("/auth/google", (c) => {
     if (!cfg.google) return c.json({ error: "Google sign-in is not configured" }, 503);
     const state = randomBytes(16).toString("hex");
-    setCookie(c, STATE_COOKIE, state, { httpOnly: true, secure, sameSite: "Lax", path: "/", maxAge: 600 });
+    const isNative = c.req.query("native") === "1";
+    setCookie(c, STATE_COOKIE, isNative ? `native:${state}` : state, {
+      httpOnly: true,
+      secure,
+      sameSite: "Lax",
+      path: "/",
+      maxAge: 600,
+    });
     const params = new URLSearchParams({
       client_id: cfg.google.clientId,
       redirect_uri: `${appUrl}/api/auth/google/callback`,
@@ -316,11 +358,19 @@ export function createApp(cfg: AppConfig) {
   });
 
   app.get("/auth/google/callback", async (c) => {
-    const fail = () => c.redirect(`${appUrl}/auth?error=1`);
     const code = c.req.query("code");
     const state = c.req.query("state");
-    const expected = getCookie(c, STATE_COOKIE);
+    const rawExpected = getCookie(c, STATE_COOKIE);
     deleteCookie(c, STATE_COOKIE, { path: "/" });
+    const isNative = rawExpected?.startsWith("native:") ?? false;
+    const expected = isNative ? rawExpected?.slice("native:".length) : rawExpected;
+    const fail = () => {
+      if (isNative) {
+        c.header("Cache-Control", "no-store");
+        return c.html(nativeBridgePage(`${NATIVE_APP_SCHEME}://auth/callback?error=1`, false));
+      }
+      return c.redirect(`${appUrl}/auth?error=1`);
+    };
     if (!cfg.google || !code || !state || !expected || state !== expected) return fail();
     try {
       const tokenRes = await http("https://oauth2.googleapis.com/token", {
@@ -353,12 +403,32 @@ export function createApp(cfg: AppConfig) {
         picture: info.picture,
       });
       if (!user) return fail();
+      if (isNative) {
+        const nativeCode = randomBytes(32).toString("hex");
+        await db.createNativeAuthCode(hashToken(`native:${nativeCode}`), user.id);
+        c.header("Cache-Control", "no-store");
+        return c.html(nativeBridgePage(`${NATIVE_APP_SCHEME}://auth/callback?code=${nativeCode}`, true));
+      }
       await startSession(c, user.id);
       return c.redirect(`${appUrl}${user.onboarded ? "/app" : "/onboarding"}`);
     } catch (error) {
       console.error("Google sign-in failed", error);
       return fail();
     }
+  });
+
+  app.post("/auth/native/exchange", async (c) => {
+    const raw = (await body(c)) as { code?: unknown };
+    if (!isEmailToken(raw.code)) {
+      return c.json({ error: "Google sign-in expired. Please try again." }, 400);
+    }
+    const userId = await db.consumeNativeAuthCode(hashToken(`native:${raw.code}`));
+    if (!userId) {
+      return c.json({ error: "Google sign-in expired. Please try again." }, 400);
+    }
+    const me = await db.getUserById(userId);
+    await startSession(c, userId);
+    return c.json({ onboarded: me?.onboarded ?? false });
   });
 
   app.post("/auth/logout", async (c) => {

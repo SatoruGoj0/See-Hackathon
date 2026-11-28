@@ -168,6 +168,48 @@ describe("SEE API", { skip: !DB && "set TEST_DATABASE_URL to run API tests" }, (
     assert.match(await signIn(google("sub-other", "squat@example.com")), /error=1/, "one Google account per email");
   });
 
+  it("completes native Google OAuth via a single-use deep-link exchange code", async () => {
+    const googleFetch: typeof fetch = async (input) => {
+      const url = String(input);
+      if (url.includes("oauth2.googleapis.com/token")) return Response.json({ access_token: "t" });
+      return Response.json({ sub: "sub-native", email: "native@example.com", email_verified: true, name: "Native User" });
+    };
+    const app = createApp({
+      pool,
+      appUrl: APP_URL,
+      google: { clientId: "id", clientSecret: "s" },
+      fetch: googleFetch,
+      mailer: async () => {},
+    });
+
+    const startRes = await app.request("/api/auth/google?native=1");
+    assert.equal(startRes.status, 302);
+    const setCookie = startRes.headers.get("set-cookie") ?? "";
+    const stateMatch = setCookie.match(/see_oauth_state=([^;]+)/);
+    assert.ok(stateMatch?.[1], "sets native state cookie");
+    const authUrl = new URL(startRes.headers.get("location") ?? "");
+    const state = authUrl.searchParams.get("state");
+    assert.ok(state);
+
+    const cbRes = await app.request(`/api/auth/google/callback?code=c&state=${state}`, {
+      headers: { cookie: `see_oauth_state=${decodeURIComponent(stateMatch[1])}` },
+    });
+    assert.equal(cbRes.status, 200);
+    assert.ok(!(cbRes.headers.get("set-cookie") ?? "").includes("see_session="), "does not start session in external browser");
+    const html = await cbRes.text();
+    const codeMatch = html.match(/com\.getseeapp\.see:\/\/auth\/callback\?code=([0-9a-f]{64})/);
+    assert.ok(codeMatch?.[1], "returns deep-link bridge page with one-time code");
+
+    const webview = visitor();
+    const exchange = await webview("/auth/native/exchange", { method: "POST", body: { code: codeMatch[1] } });
+    assert.equal(exchange.status, 200);
+    assert.equal(exchange.json.onboarded, false);
+    assert.equal((await webview("/me")).status, 200, "sets session cookie inside WebView");
+
+    const replay = await visitor()("/auth/native/exchange", { method: "POST", body: { code: codeMatch[1] } });
+    assert.equal(replay.status, 400, "exchange code is single-use");
+  });
+
   it("keeps feeds separate: no reading, posting or liking in a mode you didn't choose", async () => {
     const friend = await user("Friend", { intentions: ["friendship"] });
     const maker = await user("Maker", { intentions: ["collaboration"] });

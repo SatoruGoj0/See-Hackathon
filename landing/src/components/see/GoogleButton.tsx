@@ -1,13 +1,35 @@
-import { useState } from "react";
+import { Capacitor, registerPlugin } from "@capacitor/core";
+import { useEffect, useState } from "react";
 import { endDemo } from "@/lib/demo";
 import { cn } from "@/lib/utils";
+
+const ExternalBrowser = registerPlugin<{ open(options: { url: string }): Promise<void> }>("ExternalBrowser");
 
 export function GoogleButton({ className, label = "Continue with Google" }: { className?: string; label?: string }) {
   const [pending, setPending] = useState(false);
 
+  useEffect(() => {
+    if (!pending) return;
+    const reset = () => {
+      if (document.visibilityState === "visible") setPending(false);
+    };
+    window.addEventListener("focus", reset);
+    document.addEventListener("visibilitychange", reset);
+    return () => {
+      window.removeEventListener("focus", reset);
+      document.removeEventListener("visibilitychange", reset);
+    };
+  }, [pending]);
+
   function signIn() {
     setPending(true);
     endDemo();
+    if (Capacitor.isNativePlatform()) {
+      void ExternalBrowser.open({ url: `${window.location.origin}/api/auth/google?native=1` }).catch(() => {
+        setPending(false);
+      });
+      return;
+    }
     // Full-page redirect: the server runs the Google OAuth flow and sets an httpOnly session cookie.
     window.location.assign("/api/auth/google");
   }

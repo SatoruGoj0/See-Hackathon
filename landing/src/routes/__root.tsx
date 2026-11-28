@@ -1,3 +1,5 @@
+import { App as CapacitorApp } from "@capacitor/app";
+import { Capacitor } from "@capacitor/core";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import {
   Outlet,
@@ -8,8 +10,10 @@ import {
   Scripts,
   type ErrorComponentProps,
 } from "@tanstack/react-router";
-import type { ReactNode } from "react";
+import { useEffect, type ReactNode } from "react";
 import { Toaster } from "@/components/ui/sonner";
+import { api } from "@/lib/api";
+import { endDemo } from "@/lib/demo";
 
 import appCss from "../styles.css?url";
 
@@ -119,6 +123,60 @@ function RootShell({ children }: { children: ReactNode }) {
 
 function RootComponent() {
   const { queryClient } = Route.useRouteContext();
+  const router = useRouter();
+
+  useEffect(() => {
+    if (!Capacitor.isNativePlatform()) return;
+    let active = true;
+    const handled = new Set<string>();
+
+    const handleDeepLink = async (rawUrl: string) => {
+      if (!active || !rawUrl || handled.has(rawUrl)) return;
+      let parsed: URL;
+      try {
+        parsed = new URL(rawUrl);
+      } catch {
+        return;
+      }
+      if (parsed.protocol !== "com.getseeapp.see:" || parsed.host !== "auth") return;
+      handled.add(rawUrl);
+
+      if (parsed.searchParams.get("error")) {
+        void router.navigate({ to: "/auth", search: { error: "1" }, replace: true });
+        return;
+      }
+
+      const code = parsed.searchParams.get("code");
+      if (!code) return;
+
+      endDemo();
+      try {
+        const res = await api<{ onboarded: boolean }>("/auth/native/exchange", {
+          method: "POST",
+          body: { code },
+        });
+        if (!active) return;
+        queryClient.clear();
+        void router.navigate({ to: res.onboarded ? "/app" : "/onboarding", replace: true });
+      } catch {
+        if (!active) return;
+        void router.navigate({ to: "/auth", search: { error: "1" }, replace: true });
+      }
+    };
+
+    void CapacitorApp.getLaunchUrl().then((launch) => {
+      if (launch?.url) void handleDeepLink(launch.url);
+    });
+
+    const listenerPromise = CapacitorApp.addListener("appUrlOpen", (event) => {
+      if (event?.url) void handleDeepLink(event.url);
+    });
+
+    return () => {
+      active = false;
+      void listenerPromise.then((handle) => handle.remove());
+    };
+  }, [queryClient, router]);
 
   return (
     <QueryClientProvider client={queryClient}>
