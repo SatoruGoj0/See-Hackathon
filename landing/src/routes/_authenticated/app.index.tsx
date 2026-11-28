@@ -2,7 +2,7 @@ import { createFileRoute, Link } from "@tanstack/react-router";
 import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { toast } from "sonner";
-import { Calendar, CalendarPlus, ExternalLink, Heart, MapPin, MessageCircle, PenLine, Send, Settings2, Sparkle, Trash2 } from "lucide-react";
+import { Calendar, CalendarPlus, ExternalLink, Heart, Languages, MapPin, MessageCircle, PenLine, Send, Settings2, Sparkle, Trash2 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle, DialogTrigger } from "@/components/ui/dialog";
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "@/components/ui/tooltip";
@@ -92,8 +92,8 @@ function Feed() {
         {tab === "meetups" ? `${MODE_LABEL[mode]} meetups · Tbilisi` : `${MODE_LABEL[mode]} feed`}
       </h1>
       <TooltipProvider delayDuration={200}>
-        <div aria-label="Feed controls" className="sticky top-[var(--app-header-height)] z-30 -mx-4 flex h-16 items-center justify-between gap-1 border-b border-border bg-background/95 px-4 backdrop-blur-sm md:mx-0 md:px-0">
-          <div role="tablist" aria-label="Network" className="flex h-full min-w-0 items-center gap-1">
+        <div aria-label="Feed controls" className="sticky top-[var(--app-header-height)] z-30 -mx-4 flex min-h-16 flex-wrap items-center justify-between gap-2 border-b border-border bg-background/95 px-4 py-1.5 backdrop-blur-sm sm:flex-nowrap sm:py-0 md:mx-0 md:px-0">
+          <div role="tablist" aria-label="Network" className="flex h-12 min-w-0 items-center gap-1 sm:h-16">
             {tabs.map((t, idx) => (
               <Button key={t.key} variant="ghost" role="tab" aria-selected={tab === t.key} tabIndex={tab === t.key ? 0 : -1} onClick={() => setTab(t.key)}
                 onKeyDown={(e) => {
@@ -112,31 +112,43 @@ function Feed() {
             ))}
           </div>
           <div className="flex shrink-0 items-center gap-1.5">
-            <select
-              value={preferredLang}
-              onChange={(e) => setPreferredLang(e.target.value as TranslateLang)}
-              aria-label="Preferred reading language"
+            <div
+              role="group"
+              aria-label="Preferred translation language"
               title="Translate posts & meetups to"
-              className="h-9 rounded-[8px] border border-border bg-background px-2 text-xs font-semibold text-muted-foreground outline-hidden focus:border-accent"
+              className="inline-flex h-8 items-center gap-0.5 rounded-full border border-border bg-muted/45 p-0.5"
             >
-              {TRANSLATE_LANGS.map((lang) => (
-                <option key={lang} value={lang}>
-                  {lang.toUpperCase()}
-                </option>
-              ))}
-            </select>
-            <div className="h-11 w-11">
-              {tab === "out" && (
-                <Tooltip>
-                  <TooltipTrigger asChild>
-                    <Button asChild variant="ghost" size="icon" className="h-11 w-11 rounded-[8px] text-muted-foreground">
-                      <Link to="/app/profile" aria-label="Out network preferences"><Settings2 strokeWidth={1.5} /></Link>
-                    </Button>
-                  </TooltipTrigger>
-                  <TooltipContent>Out network preferences</TooltipContent>
-                </Tooltip>
-              )}
+              <Languages className="ml-1.5 mr-0.5 h-3.5 w-3.5 shrink-0 text-primary" strokeWidth={1.75} aria-hidden="true" />
+              {TRANSLATE_LANGS.map((lang) => {
+                const active = preferredLang === lang;
+                return (
+                  <button
+                    key={lang}
+                    type="button"
+                    aria-pressed={active}
+                    onClick={() => setPreferredLang(lang)}
+                    className={cn(
+                      "h-7 rounded-full px-2 text-[11px] font-semibold uppercase transition-colors",
+                      active
+                        ? "bg-background text-primary shadow-xs"
+                        : "text-muted-foreground hover:text-foreground",
+                    )}
+                  >
+                    {lang}
+                  </button>
+                );
+              })}
             </div>
+            {tab === "out" && (
+              <Tooltip>
+                <TooltipTrigger asChild>
+                  <Button asChild variant="ghost" size="icon" className="h-11 w-11 rounded-[8px] text-muted-foreground">
+                    <Link to="/app/profile" aria-label="Out network preferences"><Settings2 strokeWidth={1.5} /></Link>
+                  </Button>
+                </TooltipTrigger>
+                <TooltipContent>Out network preferences</TooltipContent>
+              </Tooltip>
+            )}
             {tab === "meetups" ? (
               <Button onClick={() => openHostModal(null)} className="h-11 rounded-[8px] px-3 sm:px-4">
                 <CalendarPlus strokeWidth={1.5} /><span>+ Create Meetup</span>
@@ -363,7 +375,7 @@ function PostCard({
       </div>
       {post.tag && <p className="mt-3 break-words text-xs font-medium text-primary">{post.tag}</p>}
       <p className="mt-3 whitespace-pre-wrap break-words text-[15px] leading-relaxed">{post.body}</p>
-      <InlineTranslator text={post.body} targetLang={preferredLang} label="Translate post" />
+      <InlineTranslator itemId={`post:${post.id}`} text={post.body} targetLang={preferredLang} label="Translate post" />
       <div className="mt-2 flex items-center gap-1 text-sm text-muted-foreground">
         <Button variant="ghost" onClick={() => like.mutate()} aria-label={post.liked ? "Unlike post" : "Like post"} aria-pressed={post.liked} className={cn("h-11 gap-1.5 rounded-[8px] px-3 text-muted-foreground", post.liked && "text-primary")}>
           <Heart className={cn("h-4 w-4", post.liked && "fill-current")} strokeWidth={1.5} /> {post.like_count}
@@ -386,7 +398,7 @@ function PostCard({
                 <PersonAvatar author={a} size={28} />
                 <div className="min-w-0 flex-1 break-words rounded-[8px] bg-muted px-3 py-2 text-sm">
                   <span className="font-semibold">{a.name}</span> {c.body}
-                  <InlineTranslator text={c.body} targetLang={preferredLang} label="Translate" className="mt-1" />
+                  <InlineTranslator itemId={`comment:${c.id}`} text={c.body} targetLang={preferredLang} label="Translate" className="mt-1" />
                 </div>
               </div>
             );

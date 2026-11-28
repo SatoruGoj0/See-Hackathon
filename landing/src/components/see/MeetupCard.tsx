@@ -114,10 +114,21 @@ export function MeetupCard({
       <h3 className={cn("mt-2.5 font-sans font-semibold tracking-normal", compact ? "text-base" : "text-lg")}>
         {meetup.title}
       </h3>
+      <InlineTranslator
+        itemId={`meetup-title:${meetup.id}`}
+        text={meetup.title}
+        targetLang={preferredLang}
+        label="Translate"
+      />
       {meetup.description && (
         <div className="mt-1">
           <p className="text-sm text-muted-foreground">{meetup.description}</p>
-          <InlineTranslator text={meetup.description} targetLang={preferredLang} label="Translate" />
+          <InlineTranslator
+            itemId={`meetup-desc:${meetup.id}`}
+            text={meetup.description}
+            targetLang={preferredLang}
+            label="Translate"
+          />
         </div>
       )}
 

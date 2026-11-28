@@ -5,6 +5,19 @@ const LANG_STORAGE_KEY = "see-translate-lang";
 const AUTO_CHAT_STORAGE_KEY = "see-auto-translate-chat";
 const PREFS_EVENT = "see-translate-prefs";
 
+export type InlineTranslationEntry = {
+  originalText: string;
+  translatedText: string;
+  sourceLang: string;
+  alreadyInTargetLang: boolean;
+};
+
+export const inlineTranslationCache = new Map<string, InlineTranslationEntry>();
+
+export function clearInlineTranslationCache() {
+  inlineTranslationCache.clear();
+}
+
 const LANG_NAME: Record<string, string> = {
   en: "English",
   ka: "Georgian",
