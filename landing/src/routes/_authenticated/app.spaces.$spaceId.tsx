@@ -2,11 +2,12 @@ import { createFileRoute, Link, useNavigate } from "@tanstack/react-router";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { toast } from "sonner";
-import { CalendarPlus, ChevronLeft, Eye, Languages, MoreHorizontal, Send, Shuffle, Sparkle } from "lucide-react";
+import { CalendarCheck, CalendarPlus, ChevronLeft, Eye, Languages, MoreHorizontal, PanelRight, Send, Shuffle, Sparkle } from "lucide-react";
 import {
   AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription,
   AlertDialogFooter, AlertDialogHeader, AlertDialogTitle,
 } from "@/components/ui/alert-dialog";
+import { Dialog, DialogContent, DialogTitle } from "@/components/ui/dialog";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
 import { Switch } from "@/components/ui/switch";
 import { CreateMeetupDialog, type MeetupPrefill } from "@/components/see/CreateMeetupDialog";
@@ -15,9 +16,10 @@ import { PersonAvatar } from "@/components/see/PersonAvatar";
 import { SeeGuideMeetupSuggestions } from "@/components/see/SeeGuideMeetupSuggestions";
 import { SpaceTour } from "@/components/see/SpaceTour";
 import { api } from "@/lib/api";
-import { gamesQuery, GUIDE_AUTHOR, resolveAuthor, spaceMeetupsQuery, spaceQuery, timeAgo, type Authors, type Game, type Meetup, type Mode, type Space, type TranslateLang, type TranslateResponse } from "@/lib/see";
+import { gamesQuery, GUIDE_AUTHOR, MODE_LABEL, resolveAuthor, spaceMeetupsQuery, spaceQuery, timeAgo, type Author, type Authors, type Game, type Meetup, type Mode, type Space, type TranslateLang, type TranslateResponse } from "@/lib/see";
 import { formatLangName, needsTranslation, useTranslatePreferences } from "@/lib/translate";
 import { useSpaceMessages } from "@/lib/use-space-messages";
+import { usePreferences } from "@/lib/preferences";
 import { LIMITS, TRANSLATE_LANGS } from "../../../shared/validation";
 import { daySeed, ENCOURAGEMENT, pick, TOPICS, WOULD_YOU_RATHER } from "@/lib/seeguide";
 import { cn } from "@/lib/utils";
@@ -34,93 +36,98 @@ export const Route = createFileRoute("/_authenticated/app/spaces/$spaceId")({
   component: SpacePage,
 });
 
+type PanelTab = "guide" | "meetups" | "games" | "people";
+const PANEL_TABS: { key: PanelTab; label: string }[] = [
+  { key: "guide", label: "SEE Guide" },
+  { key: "meetups", label: "Meetups" },
+  { key: "games", label: "Games" },
+  { key: "people", label: "People" },
+];
+
+/**
+ * A Space is chat first. Everything else (SEE Guide, meetups, games, members) lives in a panel:
+ * beside the chat on wide screens, in a sheet from the bottom on phones.
+ */
 function SpacePage() {
   const { spaceId } = Route.useParams();
   const { me } = Route.useRouteContext();
   const space = useQuery(spaceQuery(spaceId));
-  const [tab, setTab] = useState<"chat" | "games">("chat");
+  const [tab, setTab] = useState<PanelTab>("guide");
+  const [sheetOpen, setSheetOpen] = useState(false);
   const [planOpen, setPlanOpen] = useState(false);
   const [meetupPrefill, setMeetupPrefill] = useState<MeetupPrefill | null>(null);
-  const [showGuideIdeas, setShowGuideIdeas] = useState(false);
 
   const openPlanMeetup = (prefill: MeetupPrefill | null = null) => {
     setMeetupPrefill(prefill);
+    setSheetOpen(false);
     setPlanOpen(true);
+  };
+  const openPanel = (t: PanelTab) => {
+    setTab(t);
+    // On wide screens the panel is already beside the chat; the sheet is for phones and tablets.
+    if (!window.matchMedia("(min-width: 1024px)").matches) setSheetOpen(true);
   };
 
   if (space.isPending) return <p className="text-muted-foreground">Loading Space…</p>;
   if (space.isError || !space.data.space) return <p>This Space isn't available. <Link to="/app/spaces" className="underline">Back to Spaces</Link></p>;
   const { space: s, memberIds, authors } = space.data;
   const members = memberIds.map((id) => resolveAuthor(authors, id));
+
+  const panel = (
+    <SpacePanel
+      spaceId={spaceId}
+      mode={s.mode}
+      tab={tab}
+      onTab={setTab}
+      members={members}
+      onPlanMeetup={openPlanMeetup}
+      onShared={() => setSheetOpen(false)}
+    />
+  );
+
   return (
-    <div className={s.mode === "friendship" ? "theme-friendship" : "theme-collaboration"}>
-      <div className="grid grid-cols-[auto_minmax(0,1fr)_auto] items-center gap-3">
-        <Link to="/app/spaces" aria-label="Back to Spaces" className="inline-flex h-11 w-11 items-center justify-center rounded-full hover:bg-muted"><ChevronLeft strokeWidth={1.5} /></Link>
-        <div className="min-w-0">
-          <h1 className="truncate text-2xl font-semibold">{s.name}</h1>
-          <div className="mt-1 flex -space-x-2">
-            {members.slice(0, 8).map((m) => <PersonAvatar key={m.id} author={m} size={26} className="border-2 border-background" />)}
+    <div className={cn(
+      "flex h-[calc(100dvh-var(--app-header-height)-1.5rem)] flex-col md:h-[calc(100dvh-var(--app-header-height)-3rem)]",
+      s.mode === "friendship" ? "theme-friendship" : "theme-collaboration",
+    )}>
+      <div className="flex items-center gap-1.5">
+        <Link to="/app/spaces" aria-label="Back to Spaces" className="inline-flex h-11 w-11 shrink-0 items-center justify-center rounded-full hover:bg-muted"><ChevronLeft strokeWidth={1.5} /></Link>
+        <button type="button" onClick={() => openPanel("people")} className="flex min-w-0 flex-1 items-center gap-3 rounded-2xl px-1 py-1 text-left hover:bg-muted/60">
+          <div className="flex shrink-0 -space-x-2">
+            {members.slice(0, 3).map((m) => <PersonAvatar key={m.id} author={m} size={30} className="border-2 border-background" />)}
           </div>
-        </div>
-        <div className="flex items-center gap-2">
-          <button
-            type="button"
-            onClick={() => openPlanMeetup(null)}
-            className="inline-flex h-10 items-center gap-1.5 rounded-full bg-primary px-3.5 text-xs font-semibold text-primary-foreground sm:px-4 sm:text-sm"
-          >
-            <CalendarPlus className="h-4 w-4" strokeWidth={1.75} />
-            <span>Plan Meetup</span>
-          </button>
-          <SpaceMenu space={s} />
-        </div>
+          <div className="min-w-0">
+            <h1 className="truncate text-lg font-semibold leading-tight">{s.name}</h1>
+            <p className="truncate text-xs text-muted-foreground">{members.length} {members.length === 1 ? "member" : "members"} · {MODE_LABEL[s.mode]}</p>
+          </div>
+        </button>
+        <button type="button" onClick={() => openPanel("guide")} aria-label="SEE Guide, meetups and games"
+          className="inline-flex h-11 shrink-0 items-center gap-1.5 rounded-full px-3 text-sm font-semibold text-primary hover:bg-muted lg:hidden">
+          <PanelRight className="h-5 w-5" strokeWidth={1.5} />
+          <span>More</span>
+        </button>
+        <SpaceMenu space={s} />
       </div>
       {!me.space_tour_done && <SpaceTour />}
-      <div className="mt-4 grid gap-5 lg:grid-cols-[minmax(0,1fr)_300px]">
-        <div className="min-w-0">
-          <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
-            <div role="tablist" className="inline-flex rounded-full bg-muted p-1">
-              {(["chat", "games"] as const).map((t) => (
-                <button key={t} role="tab" aria-selected={tab === t} onClick={() => setTab(t)}
-                  className={cn("h-9 rounded-full px-4 text-sm font-semibold", tab === t ? "bg-primary text-primary-foreground" : "text-muted-foreground")}>
-                  {t === "chat" ? "Chat" : "Games"}
-                </button>
-              ))}
-            </div>
-            <button
-              type="button"
-              onClick={() => {
-                setTab("chat");
-                setShowGuideIdeas((v) => !v);
-              }}
-              className="inline-flex h-9 items-center gap-1.5 rounded-full border border-border bg-card px-3.5 text-xs font-semibold text-primary hover:bg-muted"
-            >
-              <Sparkle className="h-3.5 w-3.5" strokeWidth={1.75} />
-              <span>Ask SEEGuide for Meetup Ideas</span>
-            </button>
-          </div>
-          {tab === "chat" ? (
-            <Chat
-              spaceId={spaceId}
-              showGuideIdeas={showGuideIdeas}
-              onCloseGuideIdeas={() => setShowGuideIdeas(false)}
-              onPlanMeetup={() => openPlanMeetup(null)}
-              onCustomizeSuggestion={(prefill) => openPlanMeetup(prefill)}
-            />
-          ) : (
-            <Games spaceId={spaceId} />
-          )}
-        </div>
-        <GuidePanel
-          spaceId={spaceId}
-          mode={s.mode}
-          onPlay={() => setTab("games")}
-          onPlanMeetup={() => openPlanMeetup(null)}
-          onAskGuideIdeas={() => {
-            setTab("chat");
-            setShowGuideIdeas(true);
-          }}
-        />
+
+      <div className="mt-3 grid min-h-0 flex-1 gap-4 lg:grid-cols-[minmax(0,1fr)_340px]">
+        <Chat spaceId={spaceId} onPlanMeetup={() => openPlanMeetup(null)} onOpenMeetups={() => openPanel("meetups")} />
+        <aside aria-label="Space panel" className="hidden min-h-0 flex-col overflow-hidden rounded-3xl border border-border bg-card lg:flex">
+          {panel}
+        </aside>
       </div>
+
+      <Dialog open={sheetOpen} onOpenChange={setSheetOpen}>
+        <DialogContent className="bottom-0 left-0 top-auto flex h-[85dvh] max-w-none translate-x-0 translate-y-0 flex-col gap-0 rounded-t-3xl border-x-0 border-b-0 p-0 data-[state=closed]:slide-out-to-bottom data-[state=open]:slide-in-from-bottom data-[state=closed]:zoom-out-100 data-[state=open]:zoom-in-100 sm:rounded-b-none lg:hidden">
+          <DialogTitle className="sr-only">{s.name}: SEE Guide, meetups, games and people</DialogTitle>
+          <div className={cn("flex min-h-0 flex-1 flex-col", s.mode === "friendship" ? "theme-friendship" : "theme-collaboration")}>
+            {/* Room on the right for the sheet's close button */}
+            <p className="flex h-14 shrink-0 items-center truncate pl-5 pr-14 font-semibold">{s.name}</p>
+            {panel}
+          </div>
+        </DialogContent>
+      </Dialog>
+
       <CreateMeetupDialog
         open={planOpen}
         onOpenChange={(open) => {
@@ -131,10 +138,6 @@ function SpacePage() {
         defaultIntention={s.mode}
         recommendedPartners={s.recommended_partners ?? []}
         prefill={meetupPrefill}
-        onCreated={() => {
-          setTab("chat");
-          setShowGuideIdeas(false);
-        }}
       />
     </div>
   );
@@ -216,19 +219,7 @@ type MsgTranslation = {
   loading: boolean;
 };
 
-function Chat({
-  spaceId,
-  showGuideIdeas,
-  onCloseGuideIdeas,
-  onPlanMeetup,
-  onCustomizeSuggestion,
-}: {
-  spaceId: string;
-  showGuideIdeas: boolean;
-  onCloseGuideIdeas: () => void;
-  onPlanMeetup: () => void;
-  onCustomizeSuggestion: (prefill: MeetupPrefill) => void;
-}) {
+function Chat({ spaceId, onPlanMeetup, onOpenMeetups }: { spaceId: string; onPlanMeetup: () => void; onOpenMeetups: () => void }) {
   const { me } = Route.useRouteContext();
   const chat = useSpaceMessages(spaceId);
   const spaceMeetups = useQuery(spaceMeetupsQuery(spaceId));
@@ -249,8 +240,7 @@ function Chat({
     for (const m of meetupItems) map.set(m.id, m);
     return map;
   }, [meetupItems]);
-  const activeMeetup = meetupItems.find((m) => m.status === "scheduled");
-  const shouldShowGuideCard = showGuideIdeas || (spaceMeetups.isSuccess && !activeMeetup);
+  const nextMeetup = meetupItems.find((m) => m.status === "scheduled");
 
   // Keep the view steady: jump to the bottom for new messages (if the reader was there, or sent it),
   // and keep the reading position when older messages are added on top.
@@ -271,6 +261,22 @@ function Chat({
     heightBeforeOlder.current = scroller.current?.scrollHeight ?? null;
     void chat.fetchNextPage();
   };
+
+  const prefs = usePreferences();
+  // The message box grows with its text, up to max-h-40, then scrolls.
+  const composer = useRef<HTMLTextAreaElement>(null);
+  useLayoutEffect(() => {
+    const el = composer.current;
+    if (!el) return;
+    el.style.height = "auto";
+    el.style.height = `${el.scrollHeight}px`;
+  }, [text]);
+  // Opening the chat marks it read on the server; refresh the unread badges.
+  const qcChat = useQueryClient();
+  const loaded = chat.isSuccess;
+  useEffect(() => {
+    if (loaded) void qcChat.invalidateQueries({ queryKey: ["notifications"] });
+  }, [loaded, spaceId, qcChat]);
 
   const send = useMutation({
     mutationFn: (body: string) => api(`/spaces/${spaceId}/messages`, { method: "POST", body: { body } }),
@@ -335,53 +341,49 @@ function Chat({
       void translateMessage(m.id, m.body, preferredLang, true);
     }
   }, [autoTranslateChat, messages, preferredLang, me.id]);
-
   return (
-    <div className="space-y-3">
-      {shouldShowGuideCard && (
-        <SeeGuideMeetupSuggestions
-          spaceId={spaceId}
-          onCustomize={onCustomizeSuggestion}
-          onScheduled={onCloseGuideIdeas}
-        />
+    <section aria-label="Chat" className="flex min-h-0 flex-col overflow-hidden rounded-3xl border border-border bg-card">
+      {nextMeetup && (
+        <button type="button" onClick={onOpenMeetups}
+          className="flex w-full shrink-0 items-center gap-2.5 border-b border-border bg-tint/50 px-4 py-2.5 text-left text-sm hover:bg-tint">
+          <CalendarCheck className="h-4 w-4 shrink-0 text-primary" strokeWidth={1.75} />
+          <span className="min-w-0 flex-1 truncate">
+            <span className="font-semibold">{nextMeetup.title}</span>
+            <span className="text-muted-foreground"> · {shortWhen(nextMeetup.starts_at)} · {nextMeetup.venue_name}</span>
+          </span>
+          <span className="shrink-0 text-xs font-semibold text-primary">{nextMeetup.attendee_count} going</span>
+        </button>
       )}
-      <div className="flex h-[calc(100vh-260px)] min-h-[420px] flex-col rounded-3xl border border-border bg-card">
-        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border px-4 py-2.5">
-          <div className="flex items-center gap-2 text-xs text-muted-foreground">
-            <Languages className="h-3.5 w-3.5 text-primary" strokeWidth={1.75} />
-            <span className="font-semibold text-foreground">Translate chat to</span>
-            <select
-              value={preferredLang}
-              onChange={(e) => setPreferredLang(e.target.value as TranslateLang)}
-              aria-label="Preferred translation language"
-              className="h-7 rounded-full border border-border bg-background px-2.5 text-xs font-semibold text-foreground outline-hidden focus:border-accent"
-            >
-              {TRANSLATE_LANGS.map((lang) => (
-                <option key={lang} value={lang}>
-                  {lang.toUpperCase()}
-                </option>
-              ))}
-            </select>
-          </div>
-          <label className="flex cursor-pointer items-center gap-2 text-xs font-medium text-muted-foreground">
-            <span>Auto-translate</span>
-            <Switch
-              checked={autoTranslateChat}
-              onCheckedChange={setAutoTranslateChat}
-              aria-label="Auto-translate incoming messages"
-            />
-          </label>
+      <div className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-b border-border px-4 py-2">
+        <div className="flex items-center gap-2 text-xs text-muted-foreground">
+          <Languages className="h-3.5 w-3.5 text-primary" strokeWidth={1.75} />
+          <span className="font-semibold text-foreground">Translate chat to</span>
+          <select
+            value={preferredLang}
+            onChange={(e) => setPreferredLang(e.target.value as TranslateLang)}
+            aria-label="Preferred translation language"
+            className="h-7 rounded-full border border-border bg-background px-2.5 text-xs font-semibold text-foreground outline-hidden focus:border-accent"
+          >
+            {TRANSLATE_LANGS.map((lang) => (
+              <option key={lang} value={lang}>
+                {lang.toUpperCase()}
+              </option>
+            ))}
+          </select>
         </div>
-        {activeMeetup && (
-          <div className="border-b border-border bg-tint/40 p-3">
-            <p className="mb-2 text-[11px] font-semibold uppercase tracking-widest text-primary">Active Space Meetup</p>
-            <MeetupCard meetup={activeMeetup} authors={meetupAuthors} compact />
-          </div>
-        )}
+        <label className="flex cursor-pointer items-center gap-2 text-xs font-medium text-muted-foreground">
+          <span>Auto-translate</span>
+          <Switch
+            checked={autoTranslateChat}
+            onCheckedChange={setAutoTranslateChat}
+            aria-label="Auto-translate incoming messages"
+          />
+        </label>
+      </div>
       <div
         ref={scroller}
         onScroll={(e) => { const el = e.currentTarget; nearBottom.current = el.scrollHeight - el.scrollTop - el.clientHeight < 80; }}
-        className="flex-1 space-y-3 overflow-y-auto p-4"
+        className="min-h-0 flex-1 space-y-2.5 overflow-y-auto px-3 py-4 sm:px-4"
       >
         {chat.hasNextPage && (
           <div className="flex justify-center">
@@ -392,14 +394,14 @@ function Chat({
         )}
         {chat.isPending && <p className="text-sm text-muted-foreground">Loading messages…</p>}
         {chat.isError && <p className="text-sm text-destructive">Couldn't load messages.</p>}
-        {chat.isSuccess && messages.length === 0 && <p className="text-sm text-muted-foreground">No messages yet. Say hello.</p>}
-        {messages.map((m) => {
+        {chat.isSuccess && messages.length === 0 && <p className="py-8 text-center text-sm text-muted-foreground">No messages yet. Say hello.</p>}
+        {messages.map((m, i) => {
           if (m.kind === "meetup") {
             const linked = m.meetup_id ? meetupsById.get(m.meetup_id) : undefined;
             const by = m.user_id ? resolveAuthor(authors, m.user_id).name : "Someone";
             return (
-              <div key={m.id} className="space-y-1.5">
-                <p className="text-xs text-muted-foreground">{by} planned a meetup · {timeAgo(m.created_at)}</p>
+              <div key={m.id} className="space-y-1.5 py-1">
+                <p className="text-center text-xs text-muted-foreground">{by} planned a meetup · {timeAgo(m.created_at)}</p>
                 {linked ? (
                   <MeetupCard meetup={linked} authors={meetupAuthors} compact />
                 ) : (
@@ -415,9 +417,9 @@ function Chat({
           if (m.kind === "guide") {
             const by = m.user_id ? resolveAuthor(authors, m.user_id).name : null;
             return (
-              <div key={m.id} className="rounded-2xl bg-tint p-4 text-sm">
-                <p className="flex items-center gap-1.5 text-xs font-semibold uppercase tracking-widest text-primary"><Sparkle className="h-3.5 w-3.5" strokeWidth={1.5} /> SEEGuide{by && ` · shared by ${by}`}</p>
-                <p className="mt-1.5 leading-relaxed">{m.body}</p>
+              <div key={m.id} className="mx-auto max-w-[92%] rounded-2xl bg-tint px-4 py-3 text-sm">
+                <p className="flex items-center gap-1.5 text-xs font-semibold text-primary"><Sparkle className="h-3.5 w-3.5" strokeWidth={1.5} /> SEE Guide{by && ` · shared by ${by}`}</p>
+                <p className="mt-1 leading-relaxed">{m.body}</p>
                 {tr?.showing && tr.translatedText && !tr.alreadyInTargetLang && (
                   <p className="mt-2 border-t border-border/60 pt-2 text-xs leading-relaxed text-foreground/90">{tr.translatedText}</p>
                 )}
@@ -439,12 +441,20 @@ function Chat({
             );
           }
           const a = m.user_id ? resolveAuthor(authors, m.user_id) : GUIDE_AUTHOR;
+          // Consecutive messages from the same person are grouped: one avatar and name per run.
+          const prev = messages[i - 1];
+          const grouped = prev && prev.user_id === m.user_id && (prev.kind === "text" || prev.kind === "intro");
           return (
-            <div key={m.id} className={cn("flex gap-2", mine && "flex-row-reverse")}>
-              <PersonAvatar author={a} size={32} />
-              <div className={cn("max-w-[78%] min-w-0", mine && "text-right")}>
-                <p className="text-xs text-muted-foreground">{mine ? "You" : a.name} · {timeAgo(m.created_at)}{m.kind === "intro" && " · intro"}</p>
-                <div className={cn("mt-1 inline-block rounded-2xl px-4 py-2.5 text-left text-sm leading-relaxed", mine ? "bg-primary text-primary-foreground" : "bg-muted")}>
+            <div key={m.id} className={cn("flex items-end gap-2", mine && "flex-row-reverse", grouped && "-mt-1.5")}>
+              {mine ? null : grouped ? <span className="w-7 shrink-0" /> : <PersonAvatar author={a} size={28} />}
+              <div className={cn("flex max-w-[80%] min-w-0 flex-col", mine ? "items-end" : "items-start")}>
+                {!grouped && (
+                  <p className="mb-0.5 px-1 text-xs text-muted-foreground">
+                    {!mine && <span className="font-semibold">{a.name} · </span>}{timeAgo(m.created_at)}{m.kind === "intro" && " · intro"}
+                  </p>
+                )}
+                <div className={cn("rounded-2xl px-3.5 py-2 text-sm leading-relaxed",
+                  mine ? "rounded-br-md bg-primary text-primary-foreground" : "rounded-bl-md bg-muted")}>
                   <p className="whitespace-pre-wrap">{m.body}</p>
                   {tr?.showing && tr.translatedText && !tr.alreadyInTargetLang && (
                     <div className="mt-2 border-t border-border/60 pt-2 text-xs leading-relaxed text-foreground/85">
@@ -453,7 +463,7 @@ function Chat({
                   )}
                 </div>
                 {canTranslate && (
-                  <div className="mt-1">
+                  <div className="mt-1 px-1">
                     <button
                       type="button"
                       disabled={tr?.loading}
@@ -473,74 +483,138 @@ function Chat({
           );
         })}
       </div>
-      <form onSubmit={(e) => { e.preventDefault(); if (text.trim() && !send.isPending) send.mutate(text.trim()); }} className="flex gap-2 border-t border-border p-3">
-        <button
-          type="button"
-          onClick={onPlanMeetup}
-          aria-label="Plan Meetup"
-          title="Plan Meetup"
-          className="inline-flex h-12 w-12 shrink-0 items-center justify-center rounded-full border border-border bg-background text-foreground hover:bg-muted"
-        >
+      <form onSubmit={(e) => { e.preventDefault(); if (text.trim() && !send.isPending) send.mutate(text.trim()); }} className="flex shrink-0 items-end gap-2 border-t border-border p-2.5">
+        <button type="button" onClick={onPlanMeetup} aria-label="Plan a meetup" title="Plan a meetup"
+          className="inline-flex h-11 w-11 shrink-0 items-center justify-center rounded-full text-muted-foreground hover:bg-muted hover:text-foreground">
           <CalendarPlus className="h-5 w-5" strokeWidth={1.5} />
         </button>
-        <input value={text} onChange={(e) => setText(e.target.value)} maxLength={LIMITS.message} placeholder="Message your Space" aria-label="Message your Space"
-          className="h-12 min-w-0 flex-1 rounded-full border border-input bg-background px-5 outline-hidden focus:border-accent" />
-        <button disabled={!text.trim() || send.isPending} aria-label="Send" className="inline-flex h-12 w-12 shrink-0 items-center justify-center rounded-full bg-primary text-primary-foreground disabled:opacity-40">
+        <textarea ref={composer} value={text} onChange={(e) => setText(e.target.value)} maxLength={LIMITS.message} placeholder="Message" aria-label="Message your Space"
+          rows={1} enterKeyHint={prefs.enterToSend ? "send" : "enter"}
+          onKeyDown={(e) => {
+            if (e.key !== "Enter" || e.nativeEvent.isComposing) return;
+            const sendKey = prefs.enterToSend ? !e.shiftKey : e.ctrlKey || e.metaKey;
+            if (!sendKey) return;
+            e.preventDefault();
+            e.currentTarget.form?.requestSubmit();
+          }}
+          className="max-h-40 min-h-11 min-w-0 flex-1 resize-none rounded-3xl border border-input bg-background px-4 py-2.5 text-[16px] leading-6 outline-hidden focus:border-accent sm:text-sm" />
+        <button disabled={!text.trim() || send.isPending} aria-label="Send" className="inline-flex h-11 w-11 shrink-0 items-center justify-center rounded-full bg-primary text-primary-foreground disabled:opacity-40">
           <Send className="h-5 w-5" strokeWidth={1.5} />
         </button>
       </form>
-      </div>
-    </div>
+    </section>
   );
 }
 
-function GuidePanel({
-  spaceId,
-  mode,
-  onPlay,
-  onPlanMeetup,
-  onAskGuideIdeas,
+function shortWhen(iso: string) {
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return iso;
+  return new Intl.DateTimeFormat(undefined, { weekday: "short", day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" }).format(d);
+}
+
+function SpacePanel({
+  spaceId, mode, tab, onTab, members, onPlanMeetup, onShared,
 }: {
   spaceId: string;
   mode: Mode;
-  onPlay: () => void;
-  onPlanMeetup: () => void;
-  onAskGuideIdeas: () => void;
+  tab: PanelTab;
+  onTab: (t: PanelTab) => void;
+  members: Author[];
+  onPlanMeetup: (prefill?: MeetupPrefill | null) => void;
+  onShared: () => void;
+}) {
+  return (
+    <>
+      <div role="tablist" aria-label="Space panel" className="flex shrink-0 gap-1 border-b border-border px-2 pt-2">
+        {PANEL_TABS.map((t) => (
+          <button key={t.key} role="tab" aria-selected={tab === t.key} onClick={() => onTab(t.key)}
+            className={cn("relative h-11 flex-1 rounded-t-xl px-2 text-sm font-semibold",
+              tab === t.key ? "text-primary after:absolute after:inset-x-3 after:bottom-0 after:h-0.5 after:rounded-full after:bg-primary" : "text-muted-foreground hover:text-foreground")}>
+            {t.label}
+          </button>
+        ))}
+      </div>
+      <div role="tabpanel" className="min-h-0 flex-1 overflow-y-auto p-4">
+        {tab === "guide" && <GuideTab spaceId={spaceId} mode={mode} onPlanMeetup={onPlanMeetup} onShared={onShared} />}
+        {tab === "meetups" && <MeetupsTab spaceId={spaceId} onPlanMeetup={() => onPlanMeetup(null)} />}
+        {tab === "games" && <Games spaceId={spaceId} />}
+        {tab === "people" && <PeopleTab members={members} />}
+      </div>
+    </>
+  );
+}
+
+function GuideTab({
+  spaceId, mode, onPlanMeetup, onShared,
+}: {
+  spaceId: string;
+  mode: Mode;
+  onPlanMeetup: (prefill?: MeetupPrefill | null) => void;
+  onShared: () => void;
 }) {
   const qc = useQueryClient();
   const [offset, setOffset] = useState(0);
+  const [ideas, setIdeas] = useState(false);
   const topic = pick(TOPICS[mode], daySeed() + offset);
   const nudge = pick(ENCOURAGEMENT[mode], daySeed());
   const share = useMutation({
     mutationFn: (body: string) => api(`/spaces/${spaceId}/messages`, { method: "POST", body: { body, kind: "guide" } }),
-    onSuccess: () => { void qc.invalidateQueries({ queryKey: ["messages", spaceId] }); toast.success("Shared with your Space"); },
+    onSuccess: () => { void qc.invalidateQueries({ queryKey: ["messages", spaceId] }); toast.success("Shared with your Space"); onShared(); },
   });
   return (
-    <aside className="space-y-4">
-      <div className="rounded-3xl border border-border bg-card p-5">
-        <p className="text-xs font-semibold uppercase tracking-widest text-primary">Topic of the day</p>
-        <p className="mt-3 font-display text-lg leading-snug">{topic}</p>
-        <div className="mt-4 flex gap-2">
-          <button onClick={() => share.mutate(topic)} className="h-10 flex-1 rounded-full bg-primary text-sm font-semibold text-primary-foreground">Share in chat</button>
-          <button onClick={() => setOffset(offset + 1)} aria-label="Another topic" className="inline-flex h-10 w-10 items-center justify-center rounded-full border border-border"><Shuffle className="h-4 w-4" strokeWidth={1.5} /></button>
+    <div className="space-y-4">
+      <div className="rounded-2xl bg-tint p-4">
+        <p className="text-xs font-semibold text-primary">Topic of the day</p>
+        <p className="mt-2 text-base font-medium leading-snug">{topic}</p>
+        <div className="mt-3 flex gap-2">
+          <button onClick={() => share.mutate(topic)} disabled={share.isPending} className="h-10 flex-1 rounded-full bg-primary text-sm font-semibold text-primary-foreground disabled:opacity-60">Share in chat</button>
+          <button onClick={() => setOffset(offset + 1)} aria-label="Another topic" className="inline-flex h-10 w-10 items-center justify-center rounded-full border border-border bg-card"><Shuffle className="h-4 w-4" strokeWidth={1.5} /></button>
         </div>
       </div>
-      <div className="rounded-3xl bg-tint p-5">
-        <p className="text-xs font-semibold uppercase tracking-widest text-primary">SEEGuide says</p>
-        <p className="mt-2 text-sm leading-relaxed">{nudge}</p>
-        <div className="mt-3 flex flex-wrap gap-3">
-          <button onClick={onAskGuideIdeas} className="text-sm font-semibold text-primary underline-offset-4 hover:underline">
-            Ask SEEGuide for meetup ideas
+      <p className="px-1 text-sm leading-relaxed text-muted-foreground">{nudge}</p>
+      {ideas ? (
+        <SeeGuideMeetupSuggestions spaceId={spaceId} onCustomize={(prefill) => onPlanMeetup(prefill)} onScheduled={() => setIdeas(false)} />
+      ) : (
+        <div className="flex flex-col gap-2">
+          <button onClick={() => setIdeas(true)} className="inline-flex h-11 items-center justify-center gap-2 rounded-full border border-border bg-card text-sm font-semibold text-primary hover:bg-muted">
+            <Sparkle className="h-4 w-4" strokeWidth={1.75} /> Meetup ideas from SEE Guide
           </button>
-          <button onClick={onPlanMeetup} className="text-sm font-semibold text-muted-foreground underline-offset-4 hover:text-foreground hover:underline">
-            Custom meetup
+          <button onClick={() => onPlanMeetup(null)} className="h-11 rounded-full text-sm font-semibold text-muted-foreground hover:bg-muted hover:text-foreground">
+            Plan your own meetup
           </button>
         </div>
-      </div>
-      <button onClick={onPlay} className="w-full rounded-3xl border border-border bg-card p-5 text-left hover:bg-muted">
-        <span><span className="block font-semibold">Play a game</span><span className="text-sm text-muted-foreground">Two Truths and a Lie, Would You Rather</span></span>
+      )}
+    </div>
+  );
+}
+
+function MeetupsTab({ spaceId, onPlanMeetup }: { spaceId: string; onPlanMeetup: () => void }) {
+  const meetups = useQuery(spaceMeetupsQuery(spaceId));
+  const items = meetups.data?.items ?? [];
+  return (
+    <div className="space-y-3">
+      <button onClick={onPlanMeetup} className="inline-flex h-11 w-full items-center justify-center gap-2 rounded-full bg-primary text-sm font-semibold text-primary-foreground">
+        <CalendarPlus className="h-4 w-4" strokeWidth={1.75} /> Plan a meetup
       </button>
-    </aside>
+      {meetups.isPending && <p className="text-sm text-muted-foreground">Loading meetups…</p>}
+      {meetups.isError && <p className="text-sm text-destructive">Couldn't load meetups.</p>}
+      {meetups.isSuccess && items.length === 0 && <p className="text-sm text-muted-foreground">No meetups yet. Plan one, or ask SEE Guide for ideas.</p>}
+      {items.map((m) => <MeetupCard key={m.id} meetup={m} authors={meetups.data?.authors} compact />)}
+    </div>
+  );
+}
+
+function PeopleTab({ members }: { members: Author[] }) {
+  const { me } = Route.useRouteContext();
+  return (
+    <ul className="space-y-1">
+      {members.map((m) => (
+        <li key={m.id} className="flex items-center gap-3 rounded-2xl px-2 py-2">
+          <PersonAvatar author={m} size={40} />
+          <span className="min-w-0 truncate font-medium">{m.id === me.id ? `${m.name} (you)` : m.name}</span>
+        </li>
+      ))}
+    </ul>
   );
 }
 

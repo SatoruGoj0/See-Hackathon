@@ -6,7 +6,7 @@ import { Clock, HeartHandshake, Lightbulb, Loader2, RefreshCw, Sparkles, Users }
 import { useMode } from "@/components/see/mode";
 import { Button } from "@/components/ui/button";
 import { api } from "@/lib/api";
-import { MODE_LABEL, mySpacesQuery, type MatchRequestResponse, type Mode } from "@/lib/see";
+import { MODE_LABEL, mySpacesQuery, notificationsQuery, type MatchRequestResponse, type Mode } from "@/lib/see";
 import { cn } from "@/lib/utils";
 
 export const Route = createFileRoute("/_authenticated/app/spaces/")({
@@ -70,6 +70,8 @@ function Spaces() {
   const [queuedMode, setQueuedMode] = useState<Mode | null>(null);
 
   const spaces = useQuery(mySpacesQuery());
+  const notifications = useQuery(notificationsQuery());
+  const unreadIn = (id: string) => notifications.data?.spaces.find((x) => x.space_id === id)?.unread ?? 0;
 
   const findMatch = useMutation({
     mutationFn: (targetMode: Mode) =>
@@ -207,7 +209,12 @@ function Spaces() {
               <span className={cn("text-xs font-semibold uppercase tracking-widest", s.mode === "friendship" ? "text-friend" : "text-collab")}>{MODE_LABEL[s.mode]}</span>
               <h2 className="mt-3 text-2xl font-semibold">{s.name}</h2>
               <p className="mt-2 text-sm text-foreground/75">{s.description}</p>
-              <p className="mt-5 inline-flex items-center gap-1.5 text-sm font-semibold"><Users className="h-4 w-4" strokeWidth={1.5} /> {s.member_count ?? 1} members</p>
+              <div className="mt-5 flex items-center justify-between gap-3">
+                <p className="inline-flex items-center gap-1.5 text-sm font-semibold"><Users className="h-4 w-4" strokeWidth={1.5} /> {s.member_count ?? 1} members</p>
+                {unreadIn(s.id) > 0 && (
+                  <span className="rounded-full bg-primary px-2.5 py-0.5 text-xs font-semibold text-primary-foreground">{unreadIn(s.id)} new</span>
+                )}
+              </div>
             </Link>
           ))}
         </div>

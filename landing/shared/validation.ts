@@ -366,3 +366,20 @@ export function parseCursor(value: unknown): { ts: string; id: string } | null {
   const id = value.slice(i + 1);
   return CURSOR_TS.test(ts) && CURSOR_ID.test(id) ? { ts, id } : null;
 }
+
+// ---------- Settings ----------
+export const NOTIFICATION_SETTINGS = ["notify_messages", "notify_meetups", "notify_spaces", "email_new_space", "email_digest"] as const;
+export type NotificationSettings = Record<(typeof NOTIFICATION_SETTINGS)[number], boolean>;
+
+/** Notification choices: only the known switches, only true or false. */
+export function parseNotificationSettings(input: unknown): Result<Partial<NotificationSettings>> {
+  if (!input || typeof input !== "object" || Array.isArray(input)) return { ok: false, error: "Nothing to save" };
+  const out: Partial<NotificationSettings> = {};
+  for (const [key, value] of Object.entries(input)) {
+    if (!(NOTIFICATION_SETTINGS as readonly string[]).includes(key)) return { ok: false, error: `Unknown setting: ${key}` };
+    if (typeof value !== "boolean") return { ok: false, error: `${key} must be on or off` };
+    out[key as keyof NotificationSettings] = value;
+  }
+  if (!Object.keys(out).length) return { ok: false, error: "Nothing to save" };
+  return { ok: true, value: out };
+}

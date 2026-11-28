@@ -3,7 +3,7 @@
 ## Done
 - Landing page, Google sign-in and onboarding (age, student, intentions, interests, intro)
 - Feeds for Friendship and Collaboration, split into In network and Out network, loaded page by page
-- Spaces with chat, SEEGuide topics and games (Two Truths and a Lie, Would You Rather)
+- Spaces with chat, SEE Guide topics and games (Two Truths and a Lie, Would You Rather)
 - Leaving a Space and clearing its chat for yourself
 - Profile with interests, city and the choice to meet people from other countries
 - Test account that works without signing in

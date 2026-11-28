@@ -22,6 +22,7 @@ import {
   parseNewGame,
   parseNewMeetup,
   parseNewPassword,
+  parseNotificationSettings,
   parseNewPost,
   parseProfilePatch,
   parseRegistration,
@@ -86,6 +87,8 @@ export function createApp(cfg: AppConfig) {
   const resetByEmail = new AttemptLimiter(3, 60 * 60_000);
   const resetByIp = new AttemptLimiter(10, 60 * 60_000);
   const verifyResendByUser = new AttemptLimiter(3, 60 * 60_000);
+  // Password changes in settings: 10 wrong current passwords per user in 15 minutes.
+  const passwordChangeByUser = new AttemptLimiter(10, 15 * 60_000);
   // Profile photos: 20 uploads per user an hour.
   const avatarByUser = new AttemptLimiter(20, 60 * 60_000);
   // Chat translations: 60 requests per user per minute.
@@ -499,6 +502,47 @@ export function createApp(cfg: AppConfig) {
     });
   });
 
+  // ---------- Settings ----------
+  app.patch("/me/notifications", async (c) => {
+    const parsed = parseNotificationSettings(await body(c));
+    if (!parsed.ok) return bad(c, parsed);
+    await db.updateNotificationSettings(uid(c), parsed.value);
+    return c.json({ ok: true });
+  });
+
+  /** Unread counts per Space and the latest message, for badges and browser notifications. */
+  app.get("/notifications", async (c) => {
+    const spaces = await db.getUnreadSummary(uid(c));
+    return c.json({ spaces, total: spaces.reduce((n, s) => n + s.unread, 0) });
+  });
+
+  const currentSessionHash = (c: C) => hashToken(getCookie(c, SESSION_COOKIE) ?? "");
+
+  /** Change or add a password. With a password already set, the current one is required. */
+  app.post("/me/password", async (c) => {
+    const me = uid(c);
+    const input = (await body(c)) as { current_password?: unknown; password?: unknown };
+    const next = parseNewPassword(input.password);
+    if (!next.ok) return bad(c, next);
+    const existing = await db.getPasswordHash(me);
+    if (existing) {
+      if (passwordChangeByUser.blocked(me)) return c.json({ error: "Too many attempts. Try again in 15 minutes." }, 429);
+      const current = typeof input.current_password === "string" ? input.current_password : "";
+      if (!(await verifyPassword(current, existing))) {
+        passwordChangeByUser.fail(me);
+        return c.json({ error: "Your current password is wrong" }, 400);
+      }
+      passwordChangeByUser.reset(me);
+    }
+    await db.changePassword(me, await hashPassword(next.value), currentSessionHash(c));
+    return c.json({ ok: true });
+  });
+
+  /** Sign out everywhere else (other browsers, phones); this session stays. */
+  app.post("/me/sessions/revoke-others", async (c) => {
+    return c.json({ ended: await db.signOutOtherSessions(uid(c), currentSessionHash(c)) });
+  });
+
   app.patch("/me", async (c) => {
     const parsed = parseProfilePatch(await body(c));
     if (!parsed.ok) return bad(c, parsed);
@@ -645,7 +689,10 @@ export function createApp(cfg: AppConfig) {
     }
 
     const page = await db.getSpaceMessages({ spaceId: id, userId: me, before, after, limit });
-    return page ? c.json(page) : notFound(c);
+    if (!page) return notFound(c);
+    // Loading the newest messages (or checking for new ones) means the chat is open: it's read.
+    if (!before) await db.markSpaceRead(id, me);
+    return c.json(page);
   });
 
   app.post("/spaces/:id/messages", async (c) => {
@@ -705,7 +752,7 @@ export function createApp(cfg: AppConfig) {
     return c.json({ ok: true });
   });
 
-  // ---------- SEEGuide AI Concierge ----------
+  // ---------- SEE Guide AI Concierge ----------
   app.post("/translate", async (c) => {
     const me = uid(c);
     if (translateByUser.blocked(me)) {
@@ -757,7 +804,6 @@ export function createApp(cfg: AppConfig) {
       return c.json({ error: "Translation service temporarily unavailable" }, 503);
     }
   });
-
   app.post("/spaces/:id/ai-meetup-suggestions", async (c) => {
     const spaceId = c.req.param("id");
     if (!(await db.isSpaceMember(spaceId, uid(c)))) return notFound(c);
@@ -772,15 +818,19 @@ export function createApp(cfg: AppConfig) {
       db.getUsersByIds(spaceData.memberIds),
     ]);
 
+    const b = (await body(c)) as { post_to_chat?: unknown; exclude?: unknown };
+    const exclude = Array.isArray(b?.exclude)
+      ? b.exclude.filter((k): k is string => typeof k === "string" && k.length <= 120).slice(0, 50)
+      : [];
     const result = await concierge.suggestSpaceMeetups({
       space: spaceData.space,
       spaceDetail,
       cityPartners,
       tbilisiEvents,
       members,
+      exclude,
     });
 
-    const b = (await body(c)) as { post_to_chat?: unknown };
     let postedMessageId: string | null = null;
     if (b?.post_to_chat === true && result.suggestions[0]) {
       const top = result.suggestions[0];
@@ -788,7 +838,7 @@ export function createApp(cfg: AppConfig) {
         spaceId,
         userId: null,
         kind: "guide",
-        body: `SEEGuide idea: ${top.title} at ${top.venue_name} (${top.district}). ${top.why_it_fits}`,
+        body: `SEE Guide idea: ${top.title} at ${top.venue_name} (${top.district}). ${top.why_it_fits}`,
       });
       postedMessageId = msg.id;
       if (chat.isConfigured) {

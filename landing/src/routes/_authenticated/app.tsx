@@ -2,7 +2,8 @@ import { createFileRoute, Link, Outlet, redirect, useNavigate, useRouterState } 
 import { Logo } from "@/components/see/Logo";
 import { useQueryClient } from "@tanstack/react-query";
 import { useMemo } from "react";
-import { HeartHandshake, Lightbulb, LogOut, MessagesSquare, Newspaper, UserRound } from "lucide-react";
+import { HeartHandshake, Lightbulb, LogOut, MessagesSquare, Newspaper, Settings, UserRound } from "lucide-react";
+import { useNotifications } from "@/lib/use-notifications";
 import { ModeProvider, useMode } from "@/components/see/mode";
 import { PersonAvatar } from "@/components/see/PersonAvatar";
 import { VerifyEmailBanner } from "@/components/see/VerifyEmailBanner";
@@ -35,9 +36,13 @@ function Shell() {
   const { mode, setMode, available } = useMode();
   // The Friendship / Collaboration switch only changes the feed. Spaces use their own mode's colours,
   // and other pages keep the standard SEE colours.
-  const onFeed = useRouterState({ select: (s) => s.location.pathname.replace(/\/+$/, "") === "/app" });
+  const path = useRouterState({ select: (s) => s.location.pathname.replace(/\/+$/, "") });
+  const onFeed = path === "/app";
+  // Inside a Space the chat takes the whole screen: no bottom bar on phones, less padding.
+  const inSpace = /^\/app\/spaces\/[^/]+$/.test(path);
   const qc = useQueryClient();
   const navigate = useNavigate();
+  const { total: unreadTotal } = useNotifications(me);
 
   async function signOut() {
     await qc.cancelQueries();
@@ -50,6 +55,7 @@ function Shell() {
     { to: "/app", label: "Feed", icon: Newspaper, exact: true },
     { to: "/app/spaces", label: "Spaces", icon: MessagesSquare, exact: false },
     { to: "/app/profile", label: "Profile", icon: UserRound, exact: false },
+    { to: "/app/settings", label: "Settings", icon: Settings, exact: false },
   ] as const;
 
   return (
@@ -81,7 +87,7 @@ function Shell() {
       </header>
       <VerifyEmailBanner me={me} />
 
-      <div className="mx-auto grid max-w-6xl gap-6 px-4 pb-24 pt-6 md:grid-cols-[200px_minmax(0,1fr)]">
+      <div className={cn("mx-auto grid max-w-6xl gap-6 px-4 md:grid-cols-[200px_minmax(0,1fr)]", inSpace ? "pb-3 pt-3 md:pb-6 md:pt-6" : "pb-24 pt-6")}>
         <nav className="hidden md:block">
           <ul className="sticky top-24 space-y-1">
             {nav.map((n) => (
@@ -89,6 +95,7 @@ function Shell() {
                 <Link to={n.to} activeOptions={{ exact: n.exact }}
                   className="flex h-11 items-center gap-3 rounded-2xl px-4 text-sm font-semibold text-muted-foreground hover:bg-muted data-[status=active]:bg-tint data-[status=active]:text-primary">
                   <n.icon className="h-5 w-5" strokeWidth={1.5} /> {n.label}
+                  {n.to === "/app/spaces" && <UnreadBadge count={unreadTotal} className="ml-auto" />}
                 </Link>
               </li>
             ))}
@@ -97,17 +104,27 @@ function Shell() {
         <main className="min-w-0"><Outlet /></main>
       </div>
 
-      <nav className="fixed inset-x-0 bottom-0 z-20 border-t border-border bg-background md:hidden">
-        <ul className="grid grid-cols-3">
+      <nav className={cn("fixed inset-x-0 bottom-0 z-20 border-t border-border bg-background md:hidden", inSpace && "hidden")}>
+        <ul className="grid grid-cols-4">
           {nav.map((n) => (
             <li key={n.to}>
-              <Link to={n.to} activeOptions={{ exact: n.exact }} className="flex h-16 flex-col items-center justify-center gap-1 text-xs font-semibold text-muted-foreground data-[status=active]:text-primary">
+              <Link to={n.to} activeOptions={{ exact: n.exact }} className="relative flex h-16 flex-col items-center justify-center gap-1 text-xs font-semibold text-muted-foreground data-[status=active]:text-primary">
                 <n.icon className="h-5 w-5" strokeWidth={1.5} /> {n.label}
+                {n.to === "/app/spaces" && <UnreadBadge count={unreadTotal} className="absolute left-1/2 top-2 ml-2" />}
               </Link>
             </li>
           ))}
         </ul>
       </nav>
     </div>
+  );
+}
+
+function UnreadBadge({ count, className }: { count: number; className?: string }) {
+  if (count <= 0) return null;
+  return (
+    <span className={cn("inline-flex h-5 min-w-5 items-center justify-center rounded-full bg-primary px-1.5 text-[11px] font-semibold leading-none text-primary-foreground", className)}>
+      <span className="sr-only">Unread messages: </span>{count > 99 ? "99+" : count}
+    </span>
   );
 }

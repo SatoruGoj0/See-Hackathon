@@ -1,4 +1,5 @@
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { keepPreviousData, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useRef, useState } from "react";
 import { Calendar, CalendarCheck, ExternalLink, MapPin, RefreshCw, Sparkle } from "lucide-react";
 import { toast } from "sonner";
 import type { MeetupPrefill } from "@/components/see/CreateMeetupDialog";
@@ -29,15 +30,26 @@ export function SeeGuideMeetupSuggestions({
 }) {
   const qc = useQueryClient();
 
+  // Each refresh asks for ideas that haven't been shown yet; the server starts over when it runs out.
+  const [round, setRound] = useState(0);
+  const shown = useRef<string[]>([]);
   const suggestions = useQuery({
-    queryKey: ["space-ai-meetups", spaceId],
-    queryFn: () =>
-      api<SpaceAiSuggestionsResponse>(`/spaces/${spaceId}/ai-meetup-suggestions`, {
+    queryKey: ["space-ai-meetups", spaceId, round],
+    queryFn: async () => {
+      const exclude = shown.current;
+      const r = await api<SpaceAiSuggestionsResponse>(`/spaces/${spaceId}/ai-meetup-suggestions`, {
         method: "POST",
-        body: {},
-      }),
-    staleTime: 60_000,
+        body: { exclude },
+      });
+      const keys = r.suggestions.map(ideaKey);
+      // Shown again means the server started over: begin a new cycle from these.
+      shown.current = keys.some((k) => exclude.includes(k)) ? keys : [...exclude, ...keys];
+      return { ...r, exclude };
+    },
+    staleTime: Infinity,
+    placeholderData: keepPreviousData,
   });
+  const refresh = () => setRound((n) => n + 1);
 
   const schedule = useMutation({
     mutationFn: (s: MeetupSuggestion) =>
@@ -70,11 +82,11 @@ export function SeeGuideMeetupSuggestions({
     mutationFn: () =>
       api(`/spaces/${spaceId}/ai-meetup-suggestions`, {
         method: "POST",
-        body: { post_to_chat: true },
+        body: { post_to_chat: true, exclude: suggestions.data?.exclude ?? [] },
       }),
     onSuccess: async () => {
       await qc.invalidateQueries({ queryKey: ["messages", spaceId] });
-      toast.success("Shared SEEGuide's top suggestion in chat");
+      toast.success("Shared SEE Guide's top suggestion in chat");
     },
     onError: (e) => toast.error(e instanceof Error ? e.message : "Could not share suggestion"),
   });
@@ -87,7 +99,7 @@ export function SeeGuideMeetupSuggestions({
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div>
           <p className="flex items-center gap-1.5 text-xs font-semibold uppercase tracking-widest text-primary">
-            <Sparkle className="h-3.5 w-3.5" strokeWidth={1.75} /> SEEGuide Suggests
+            <Sparkle className="h-3.5 w-3.5" strokeWidth={1.75} /> SEE Guide Suggests
           </p>
           {hooks.length > 0 && (
             <p className="mt-0.5 text-xs text-muted-foreground">
@@ -109,8 +121,9 @@ export function SeeGuideMeetupSuggestions({
           <button
             type="button"
             disabled={suggestions.isFetching}
-            onClick={() => void suggestions.refetch()}
-            aria-label="Refresh SEEGuide suggestions"
+            onClick={refresh}
+            aria-label="Show other ideas"
+            title="Show other ideas"
             className="inline-flex h-8 w-8 items-center justify-center rounded-full border border-border bg-card text-muted-foreground hover:bg-muted"
           >
             <RefreshCw className={`h-3.5 w-3.5 ${suggestions.isFetching ? "animate-spin" : ""}`} strokeWidth={1.75} />
@@ -122,11 +135,11 @@ export function SeeGuideMeetupSuggestions({
         <p className="mt-3 text-xs text-muted-foreground">Finding the best Tbilisi spots & events for your Space…</p>
       )}
       {suggestions.isError && (
-        <p className="mt-3 text-xs text-destructive">Couldn't load SEEGuide meetup ideas right now.</p>
+        <p className="mt-3 text-xs text-destructive">Couldn't load SEE Guide meetup ideas right now.</p>
       )}
 
       {items.length > 0 && (
-        <div className="mt-3 grid gap-2.5 sm:grid-cols-2 lg:grid-cols-3">
+        <div className="mt-3 grid gap-2.5">
           {items.map((s) => (
             <div
               key={`${s.suggestion_type}-${s.event_id ?? s.partner_id}`}
@@ -138,7 +151,7 @@ export function SeeGuideMeetupSuggestions({
                     {s.suggestion_type === "event" ? "Tbilisi Event" : "Partner Spot"}
                   </span>
                   <span className="rounded-full bg-muted px-2 py-0.5 text-[11px] font-medium text-muted-foreground">
-                    {s.source === "ai" ? "AI Pick" : "SEEGuide Pick"}
+                    {s.source === "ai" ? "AI Pick" : "SEE Guide Pick"}
                   </span>
                 </div>
                 <h4 className="mt-2 font-sans text-sm font-semibold leading-snug">{s.title}</h4>
@@ -206,3 +219,5 @@ export function SeeGuideMeetupSuggestions({
     </div>
   );
 }
+
+const ideaKey = (s: MeetupSuggestion) => (s.suggestion_type === "event" && s.event_id ? `event:${s.event_id}` : `partner:${s.partner_id}`);

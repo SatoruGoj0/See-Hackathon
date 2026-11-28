@@ -5,9 +5,9 @@ import type { Me } from "@/lib/see";
 
 const STEPS = [
   { title: "Your Space", body: "Everyone in this Space sees the chat. Say hello." },
-  { title: "Topic of the day", body: "Share it in the chat when you need a conversation starter." },
-  { title: "Games", body: "Open the Games tab to play Two Truths and a Lie or Would You Rather with the group." },
-  { title: "Space menu", body: "To leave the Space or clear the chat for yourself, open the ⋯ menu next to the Space name." },
+  { title: "SEE Guide, meetups and games", body: "They're in the panel next to the chat. On a phone, tap More at the top to open it." },
+  { title: "Plan a meetup", body: "Tap the calendar next to the message box, or ask SEE Guide for ideas in the panel." },
+  { title: "Space menu", body: "To leave the Space or clear the chat for yourself, open the ⋯ menu at the top." },
 ];
 
 /** Short tour, shown the first time someone opens a Space. Finishing or skipping it hides it for good. */
@@ -29,7 +29,7 @@ export function SpaceTour() {
   const last = step === STEPS.length - 1;
 
   return (
-    <section aria-label="Space tour" className="mt-4 rounded-3xl bg-tint p-5">
+    <section aria-label="Space tour" className="mt-3 rounded-3xl bg-tint p-4">
       <p className="text-xs font-semibold text-muted-foreground">{step + 1} of {STEPS.length}</p>
       <h2 className="mt-1 font-semibold">{current.title}</h2>
       <p className="mt-1 text-sm leading-relaxed">{current.body}</p>

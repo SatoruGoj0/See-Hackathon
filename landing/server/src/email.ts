@@ -50,3 +50,26 @@ export function resetPasswordMessage(to: string, link: string): Email {
       "The link works for 1 hour. If you didn't ask for this, ignore this email: your password stays the same."),
   };
 }
+
+const escape = (s: string) => s.replace(/[&<>"']/g, (ch) => `&#${ch.charCodeAt(0)};`);
+const SETTINGS_NOTE = "You can turn these emails off in SEE under Settings → Notifications.";
+
+export function newSpaceMessage(to: string, spaceName: string, link: string): Email {
+  return {
+    to,
+    subject: `You're in a new Space: ${spaceName}`,
+    text: `SEE matched you into a new Space: ${spaceName}. Say hello:\n${link}\n\n${SETTINGS_NOTE}`,
+    html: page("You're in a new Space", `SEE matched you into <b>${escape(spaceName)}</b>. Say hello to the group.`, link, "Open the Space", SETTINGS_NOTE),
+  };
+}
+
+export function digestMessage(to: string, spaces: { name: string; unread: number }[], link: string): Email {
+  const total = spaces.reduce((n, s) => n + s.unread, 0);
+  const lines = spaces.map((s) => `${s.name}: ${s.unread} new`);
+  return {
+    to,
+    subject: `${total} unread ${total === 1 ? "message" : "messages"} in your Spaces`,
+    text: `While you were away:\n${lines.join("\n")}\n\nOpen SEE: ${link}\n\n${SETTINGS_NOTE}`,
+    html: page("While you were away", lines.map(escape).join("<br>"), link, "Open SEE", SETTINGS_NOTE),
+  };
+}

@@ -34,6 +34,18 @@
   (`server/src/avatars.ts`), stores it in the `avatars` table and sets `users.avatar_url` to
   `/api/avatars/<id>?v=<version>`. Google sign-in never replaces an uploaded photo.
 
+## Settings and notifications
+- `/app/settings`. Device settings (theme, larger text, reduce motion, Enter sends, browser
+  notifications on/off) are in localStorage (`src/lib/preferences.ts`); a script in `<head>` applies
+  them before the first paint. Account settings (which notifications, which emails) are columns on
+  `users`, changed through `PATCH /api/me/notifications`.
+- Dark theme: `.dark` in `src/styles.css`, plus `.dark .theme-friendship` / `.dark .theme-collaboration`.
+- Unread: `space_members.last_read_at`, moved when the newest messages are loaded. `GET /api/notifications`
+  returns unread counts and the latest message per Space; the app checks it every 15 s for badges and
+  browser notifications (`src/lib/use-notifications.ts`). Works while SEE is open in a tab; there is no push yet.
+- Emails (`server/src/notifications.ts`, every 5 min): "you're in a new Space" and a daily digest of
+  messages unread for 2 hours. Each is claimed in the database before sending. `NOTIFICATION_EMAILS=false` stops them.
+
 ## Rules for user input
 - Length limits and request checks are in `shared/validation.ts`, used by the server, the test
   account and the forms. Change a rule there rather than in a component or a route.
@@ -53,6 +65,11 @@
   Meetups planned inside a group Space use that Space's chat. The matching engine ignores meetup chats.
 - Feed meetups follow the Friendship / Collaboration switch, like posts.
 - Dropping an intention in the profile doesn't remove anyone from a Space.
+- The Space page is chat first. SEE Guide, meetups, games and members are in a panel with tabs:
+  beside the chat from 1024 px, in a bottom sheet on smaller screens ("More" in the header).
+  The phone's bottom bar is hidden inside a Space so the chat gets the whole screen.
+- SEE Guide meetup ideas load only when asked. "Show other ideas" sends the ideas already shown as
+  `exclude`; the server skips them and starts over when none are left.
 
 ## Test account
 - `src/lib/demo.ts` answers the same requests as `server/src/app.ts`, with the same response
@@ -68,5 +85,9 @@
 - The app header and the sticky feed toolbar share `--app-header-height`.
 
 ## Tests
-- `bun run test` for the web app, `cd server && npm test` for the API and shared rules
+- `bun run test` for the web app (vitest + jsdom), `cd server && npm test` for the API and shared rules
   (API tests need `TEST_DATABASE_URL`; they create a temporary schema and drop it afterwards).
+- Web app tests live next to the code (`src/lib/*.test.ts`) and in `src/test/`: routes, the test
+  account (`demo.ts`), the API client, device settings (including that the `<head>` script matches
+  `applyPreferences`), which browser notifications to show (`notifications.ts`) and photo checks.
+  Keep logic that needs testing out of components and hooks, as `pickNotifications` is.

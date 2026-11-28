@@ -14,4 +14,17 @@ describe("App routing", () => {
 
     expect(matches.at(-1)?.routeId).not.toBe(rootRouteId);
   });
+
+  it.each([
+    ["/auth", "/auth"],
+    ["/verify-email", "/verify-email"],
+    ["/reset-password", "/reset-password"],
+    ["/app/settings", "/_authenticated/app/settings"],
+    ["/app/profile", "/_authenticated/app/profile"],
+    ["/app/spaces/1b9d6bcd-bbfd-4b2d-9b5d-ab8dfbbd4bed", "/_authenticated/app/spaces/$spaceId"],
+  ])("opens the right page for %s", (path, routeId) => {
+    const router = createRouter({ routeTree, context: { queryClient: new QueryClient() } });
+
+    expect(router.matchRoutes(path).at(-1)?.routeId).toBe(routeId);
+  });
 });
