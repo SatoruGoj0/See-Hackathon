@@ -24,7 +24,8 @@ async function serverApi(path: string, method: string, body: unknown): Promise<u
   }
   const data = (await res.json().catch(() => null)) as { error?: string } | null;
   if (!res.ok) {
-    const message = res.status === 401 ? "Please sign in" : (data?.error ?? `Request failed (${res.status})`);
+    // The session check answers {"error":"unauthorized"}; other errors carry a message for people.
+    const message = !data?.error || data.error === "unauthorized" ? (res.status === 401 ? "Please sign in" : `Request failed (${res.status})`) : data.error;
     throw new ApiError(res.status, message);
   }
   return data;

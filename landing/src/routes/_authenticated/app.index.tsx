@@ -167,8 +167,7 @@ function PostCard({ post, authors, mode }: { post: Post; authors: Authors; mode:
   const qc = useQueryClient();
   const [open, setOpen] = useState(false);
   const [comment, setComment] = useState("");
-  const author = resolveAuthor(authors, post.user_id, post.persona_id);
-  const liked = post.likes.includes(me.id);
+  const author = resolveAuthor(authors, post.user_id);
   const refresh = () => qc.invalidateQueries({ queryKey: ["posts", mode] });
   const like = useMutation({ mutationFn: () => api(`/posts/${post.id}/like`, { method: "POST" }), onSuccess: refresh });
   const del = useMutation({ mutationFn: () => api(`/posts/${post.id}`, { method: "DELETE" }), onSuccess: refresh });
@@ -188,8 +187,8 @@ function PostCard({ post, authors, mode }: { post: Post; authors: Authors; mode:
       {post.tag && <p className="mt-3 break-words text-xs font-medium text-primary">{post.tag}</p>}
       <p className="mt-3 whitespace-pre-wrap break-words text-[15px] leading-relaxed">{post.body}</p>
       <div className="mt-2 flex items-center gap-1 text-sm text-muted-foreground">
-        <Button variant="ghost" onClick={() => like.mutate()} aria-label={liked ? "Unlike post" : "Like post"} aria-pressed={liked} className={cn("h-11 gap-1.5 rounded-[8px] px-3 text-muted-foreground", liked && "text-primary")}>
-          <Heart className={cn("h-4 w-4", liked && "fill-current")} strokeWidth={1.5} /> {post.likes.length}
+        <Button variant="ghost" onClick={() => like.mutate()} aria-label={post.liked ? "Unlike post" : "Like post"} aria-pressed={post.liked} className={cn("h-11 gap-1.5 rounded-[8px] px-3 text-muted-foreground", post.liked && "text-primary")}>
+          <Heart className={cn("h-4 w-4", post.liked && "fill-current")} strokeWidth={1.5} /> {post.like_count}
         </Button>
         <Button variant="ghost" aria-label="Comments" aria-expanded={open} onClick={() => setOpen(!open)} className="h-11 gap-1.5 rounded-[8px] px-3 text-muted-foreground">
           <MessageCircle className="h-4 w-4" strokeWidth={1.5} /> {post.comments.length}
@@ -203,7 +202,7 @@ function PostCard({ post, authors, mode }: { post: Post; authors: Authors; mode:
       {open && (
         <div className="mt-3 space-y-3 border-t border-border pt-3">
           {post.comments.map((c) => {
-            const a = resolveAuthor(authors, c.user_id, c.persona_id);
+            const a = resolveAuthor(authors, c.user_id);
             return (
               <div key={c.id} className="flex gap-2">
                 <PersonAvatar author={a} size={28} />

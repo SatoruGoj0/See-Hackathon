@@ -1,9 +1,10 @@
-import { createFileRoute, Link, Outlet, redirect, useNavigate } from "@tanstack/react-router";
+import { createFileRoute, Link, Outlet, redirect, useNavigate, useRouterState } from "@tanstack/react-router";
 import { useQueryClient } from "@tanstack/react-query";
 import { useMemo } from "react";
 import { HeartHandshake, Lightbulb, LogOut, MessagesSquare, Newspaper, UserRound } from "lucide-react";
 import { ModeProvider, useMode } from "@/components/see/mode";
 import { PersonAvatar } from "@/components/see/PersonAvatar";
+import { VerifyEmailBanner } from "@/components/see/VerifyEmailBanner";
 import { api } from "@/lib/api";
 import { initialsOf, MODE_LABEL, type Mode } from "@/lib/see";
 import { cn } from "@/lib/utils";
@@ -31,6 +32,9 @@ function AppLayout() {
 function Shell() {
   const { me } = Route.useRouteContext();
   const { mode, setMode, available } = useMode();
+  // The Friendship / Collaboration switch only changes the feed. Spaces use their own mode's colours,
+  // and other pages keep the standard SEE colours.
+  const onFeed = useRouterState({ select: (s) => s.location.pathname.replace(/\/+$/, "") === "/app" });
   const qc = useQueryClient();
   const navigate = useNavigate();
 
@@ -48,12 +52,12 @@ function Shell() {
   ] as const;
 
   return (
-    <div className={cn("min-h-screen bg-background transition-colors duration-200", mode === "friendship" ? "theme-friendship" : "theme-collaboration")}>
+    <div className={cn("min-h-screen bg-background transition-colors duration-200", onFeed && (mode === "friendship" ? "theme-friendship" : "theme-collaboration"))}>
       <header className="sticky top-0 z-40 h-[var(--app-header-height)] border-b border-border bg-background/95 backdrop-blur-sm">
         <div className="mx-auto grid h-full max-w-6xl grid-cols-[auto_minmax(0,1fr)_auto] items-center gap-4 px-4 py-3">
           <Link to="/app" className="font-brand text-2xl font-black text-primary">SEE</Link>
           <div className="flex justify-center">
-            {available.length > 1 && (
+            {onFeed && available.length > 1 && (
               <div role="radiogroup" aria-label="Mode" className="inline-flex rounded-full bg-muted p-1">
                 {available.map((m) => (
                   <button key={m} role="radio" aria-checked={mode === m} onClick={() => setMode(m)}
@@ -74,6 +78,7 @@ function Shell() {
           </div>
         </div>
       </header>
+      <VerifyEmailBanner me={me} />
 
       <div className="mx-auto grid max-w-6xl gap-6 px-4 pb-24 pt-6 md:grid-cols-[200px_minmax(0,1fr)]">
         <nav className="hidden md:block">

@@ -5,7 +5,7 @@ After=network.target
 
 [Service]
 User=see
-WorkingDirectory=/opt/see
+WorkingDirectory=/opt/see/landing
 Environment=SEE_API_URL=http://127.0.0.1:8787
 Environment=NODE_ENV=production HOST=127.0.0.1 PORT=3000
 ExecStart=/usr/bin/node .output/server/index.mjs
@@ -15,7 +15,7 @@ NoNewPrivileges=true
 ProtectSystem=strict
 ProtectHome=true
 PrivateTmp=true
-ReadWritePaths=/opt/see
+ReadWritePaths=/opt/see/landing
 
 [Install]
 WantedBy=multi-user.target

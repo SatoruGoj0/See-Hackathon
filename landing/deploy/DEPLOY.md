@@ -5,12 +5,21 @@
 ## Как это устроено
 
 ```
-браузер ──HTTPS──> nginx ─┬─ /api/*  ──> API (порт 8787) ──> Postgres
+браузер ──HTTPS──> nginx ─┬─ /api/*  ──> API (порт 8787) ──> общая база SEE (Postgres)
                           └─ всё остальное ──> веб-приложение (порт 3000)
 ```
 
-API, веб-приложение и база запускаются в Docker одной командой. nginx стоит перед ними,
-отвечает за HTTPS и раздаёт запросы. Снаружи открыты только порты 80 и 443.
+API и веб-приложение запускаются в Docker. nginx стоит перед ними, отвечает за HTTPS
+и раздаёт запросы. Снаружи открыты только порты 80 и 443.
+
+База — общая база SEE: её схема лежит в корне репозитория, в `migrations/`.
+Есть два варианта:
+- **База в Docker на этом же сервере.** Проще всего для начала: в `.env` стоит `COMPOSE_PROFILES=db`,
+  и `docker compose` сам поднимает Postgres и применяет миграции.
+- **Отдельный сервер базы** (как в README корня репозитория). Тогда в `.env` вместо
+  `COMPOSE_PROFILES` указывается `DATABASE_URL`, а сертификат сервера базы кладётся в `certs/root.crt`.
+
+Вход в приложение: по почте и паролю или через Google. Регистрироваться можно с 16 лет.
 
 ## Что понадобится
 
@@ -72,14 +81,19 @@ cp .env.example .env && chmod 600 .env
 nano .env
 ```
 
-В `.env` заполните четыре строки:
+Что заполнить в `.env`:
 
 | Переменная | Что указать |
 | --- | --- |
-| `APP_URL` | адрес сайта, например `https://see.example.com` |
-| `POSTGRES_PASSWORD` | любой длинный пароль, например вывод `openssl rand -hex 24` |
-| `GOOGLE_CLIENT_ID` | Client ID из шага 2 |
-| `GOOGLE_CLIENT_SECRET` | Client secret из шага 2 |
+| `APP_URL` | адрес сайта, например `https://app.getseeapp.com` |
+| `ENCRYPTION_KEYS` | `1:` и ключ из `openssl rand -base64 32`. Тот же ключ, что у чат-сервиса |
+| `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET` | данные из шага 2. Можно оставить пустыми: тогда работает только вход по почте |
+| `POSTGRES_PASSWORD`, `SEE_OWNER_PASSWORD`, `SEE_APP_PASSWORD` | для базы в Docker: три разных длинных пароля, например из `openssl rand -hex 24` |
+| `DATABASE_URL` | только для отдельного сервера базы, вместо `COMPOSE_PROFILES=db` |
+| `RESEND_API_KEY`, `EMAIL_FROM` | ключ Resend и адрес отправителя для писем (подтверждение почты, сброс пароля). Без ключа письма печатаются в лог API |
+
+**Сохраните `ENCRYPTION_KEYS` в надёжном месте.** Без этого ключа сообщения в чатах и интро
+прочитать нельзя.
 
 Запустите:
 
@@ -90,16 +104,32 @@ docker compose up -d --build
 Первая сборка занимает 3–5 минут. Проверить, что всё поднялось:
 
 ```bash
-docker compose ps                        # у db и api статус healthy
+docker compose ps                        # у db и api статус healthy, migrate завершился (Exited 0)
 curl http://127.0.0.1:8787/api/health    # {"ok":true}
 curl -I http://127.0.0.1:3000            # HTTP/1.1 200
 ```
 
-Таблицы в базе API создаёт сам при первом запуске.
+Таблицы создаёт сервис `migrate`: он применяет файлы из `migrations/` в корне репозитория.
+Образцы Spaces, участников и постов API добавляет сам при запуске.
+
+### Письма через Resend
+
+1. В [Resend](https://resend.com/domains) нажмите **Add Domain** и укажите `getseeapp.com`.
+2. Resend покажет несколько DNS-записей (MX, TXT для SPF и DKIM). DNS домена ведётся в Vercel,
+   поэтому добавьте их там: **Vercel → Domains → getseeapp.com → DNS Records**, каждую запись
+   с теми же типом, именем и значением.
+3. Дождитесь статуса **Verified** в Resend (обычно несколько минут).
+4. В **API Keys** создайте ключ с правом **Sending access** и впишите его в `.env` как `RESEND_API_KEY`.
+5. `docker compose up -d --force-recreate api`.
+
+Проверка: зарегистрируйтесь по почте, письмо со ссылкой должно прийти за минуту.
+Если письма нет, ошибка будет в `docker compose logs api` (строка `Confirmation email failed`).
 
 ## Шаг 4. Подключить домен и HTTPS
 
 ```bash
+sudo mkdir -p /etc/nginx/snippets
+sudo cp deploy/security-headers.conf /etc/nginx/snippets/see-security-headers.conf
 sudo cp deploy/nginx.conf /etc/nginx/sites-available/see
 sudo sed -i 's/example.com/ваш-домен/g' /etc/nginx/sites-available/see
 sudo ln -s /etc/nginx/sites-available/see /etc/nginx/sites-enabled/
@@ -129,7 +159,7 @@ git pull                         # или скопируйте новую вер
 docker compose up -d --build
 ```
 
-Если в новой версии менялась база, API обновит её сам при запуске.
+Если в новой версии есть новые файлы в `migrations/`, сервис `migrate` применит их сам.
 
 ## Резервные копии базы
 
@@ -137,13 +167,13 @@ docker compose up -d --build
 
 ```bash
 sudo mkdir -p /var/backups/see && sudo chown $USER /var/backups/see
-( crontab -l 2>/dev/null; echo '30 3 * * * cd /opt/see && docker compose exec -T db pg_dump -U see see | gzip > /var/backups/see/see-$(date +\%F).sql.gz && find /var/backups/see -mtime +14 -delete' ) | crontab -
+( crontab -l 2>/dev/null; echo '30 3 * * * cd /opt/see && docker compose exec -T db pg_dump -U postgres see | gzip > /var/backups/see/see-$(date +\%F).sql.gz && find /var/backups/see -mtime +14 -delete' ) | crontab -
 ```
 
 Восстановить из копии:
 
 ```bash
-gunzip -c /var/backups/see/see-2026-11-28.sql.gz | docker compose exec -T db psql -U see see
+gunzip -c /var/backups/see/see-2026-11-28.sql.gz | docker compose exec -T db psql -U postgres see
 ```
 
 Храните копии не только на этом сервере.
@@ -156,6 +186,9 @@ gunzip -c /var/backups/see/see-2026-11-28.sql.gz | docker compose exec -T db psq
 | 502 Bad Gateway | `docker compose ps`, `docker compose logs --tail=100 web api` |
 | Вход через Google возвращает на `/auth?error=1` | redirect URI в Google должен совпадать с `APP_URL` до символа |
 | API не стартует | `docker compose logs api`: обычно пустая переменная в `.env` |
+| `migrate` завершился с ошибкой | `docker compose logs migrate`: какая миграция и почему |
+| Вход по почте пишет «Too many attempts» | 10 неверных паролей подряд: вход для этой почты закрыт на 15 минут |
+| Не приходят письма | `docker compose logs api`; домен в Resend должен быть Verified, `EMAIL_FROM` на этом домене |
 
 ## Закрепить версии пакетов
 
@@ -167,23 +200,41 @@ bun install                    # обновит bun.lock
 cd server && npm install       # создаст server/package-lock.json
 ```
 
+## Переход со старой версии (своя база приложения)
+
+Раньше у приложения была своя база с другими таблицами. Новая версия использует общую базу SEE
+и хранит её в другом томе Docker (`see_shared_db`), поэтому старые данные не подхватываются.
+В старой базе были только тестовые аккаунты, так что переносить нечего:
+
+```bash
+cd ~/See-Hackathon/landing          # или /opt/see/landing
+docker compose down
+docker volume ls | grep pgdata      # старый том, например landing_pgdata
+docker volume rm landing_pgdata     # удалить старую базу
+nano .env                           # добавить ENCRYPTION_KEYS, SEE_OWNER_PASSWORD, SEE_APP_PASSWORD, COMPOSE_PROFILES=db
+docker compose up -d --build
+```
+
 ## Без Docker
 
-Если Docker не подходит, всё можно запустить через systemd:
+Если Docker не подходит, всё можно запустить через systemd. Репозиторий лежит в `/opt/see`,
+приложение — в `/opt/see/landing`.
 
 ```bash
 sudo apt install -y postgresql
-sudo -u postgres psql -c "CREATE USER see PASSWORD 'пароль';" -c "CREATE DATABASE see OWNER see;"
+sudo -u postgres psql -f /opt/see/server/roles.sql
+sudo -u postgres psql -c '\password see_owner' -c '\password see_app'
+DATABASE_URL=postgres://see_owner:пароль@localhost/see /opt/see/scripts/migrate.sh
+
 curl -fsSL https://deb.nodesource.com/setup_22.x | sudo -E bash - && sudo apt install -y nodejs
 curl -fsSL https://bun.sh/install | bash
 sudo useradd -r -s /usr/sbin/nologin see
 
-# проект лежит в /opt/see
-cd /opt/see/server && npm install --omit=dev
-cp .env.example .env && nano .env       # DATABASE_URL, APP_URL, данные Google
-cd /opt/see && bun install && NITRO_PRESET=node-server bun run build
+cd /opt/see/landing/server && npm install --omit=dev
+cp .env.example .env && nano .env       # DATABASE_URL (роль see_app), APP_URL, ENCRYPTION_KEYS, данные Google
+cd /opt/see/landing && bun install && NITRO_PRESET=node-server bun run build
 
-sudo chown -R see:see /opt/see && sudo chmod 600 /opt/see/server/.env
+sudo chown -R see:see /opt/see && sudo chmod 600 /opt/see/landing/server/.env
 sudo cp deploy/see-api.service deploy/see-web.service /etc/systemd/system/
 sudo systemctl daemon-reload && sudo systemctl enable --now see-api see-web
 ```

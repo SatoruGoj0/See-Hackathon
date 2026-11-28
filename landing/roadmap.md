@@ -7,7 +7,10 @@
 - Leaving a Space and clearing its chat for yourself
 - Profile with interests, city and the choice to meet people from other countries
 - Test account that works without signing in
-- Self-hosted API with Postgres, migrations and tests
+- Self-hosted API on the shared SEE database, with tests
+- Sign-in with email and password or Google, minimum age 16
+- Email confirmation and password reset through Resend
+- Encrypted chat messages and intros, per-role database rights
 
 ## Next
 - Matching service that puts people into Spaces (replaces `assignSpaces()`)

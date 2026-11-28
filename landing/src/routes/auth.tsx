@@ -1,6 +1,7 @@
 import { createFileRoute, Link, useNavigate } from "@tanstack/react-router";
 import { Wordmark } from "@/components/see/Wordmark";
 import { GoogleButton } from "@/components/see/GoogleButton";
+import { EmailAuth } from "@/components/see/EmailAuth";
 import { startDemo } from "@/lib/demo";
 import { useQueryClient } from "@tanstack/react-query";
 import { useEffect } from "react";
@@ -64,7 +65,10 @@ function AuthPage() {
         )}
         <div className="mt-10 space-y-3">
           <GoogleButton />
-          <p className="text-center text-sm text-muted-foreground">Takes about a minute</p>
+          <div className="flex items-center gap-3 py-2 text-xs text-muted-foreground" aria-hidden="true">
+            <span className="h-px flex-1 bg-border" />or<span className="h-px flex-1 bg-border" />
+          </div>
+          <EmailAuth />
         </div>
       </div>
       <button

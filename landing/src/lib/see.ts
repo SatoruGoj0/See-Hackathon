@@ -10,8 +10,8 @@ export const FEED_SCOPES: FeedScope[] = ["in", "out"];
 export const FEED_SCOPE_LABEL: Record<FeedScope, string> = { in: "In network", out: "Out network" };
 
 export type Author = { id: string; name: string; initials: string; avatarUrl: string | null; hue: number; isDemo: boolean };
-/** Author as the API returns it, alongside the content that references it. */
-export type AuthorRow = { id: string; name: string; initials: string | null; avatar_url: string | null; hue: number; is_persona: boolean };
+/** Author as the API returns it, alongside the content that references it. is_demo marks sample members. */
+export type AuthorRow = { id: string; name: string; initials: string | null; avatar_url: string | null; hue: number; is_demo: boolean };
 export type Authors = Record<string, Author>;
 
 export function initialsOf(name: string) {
@@ -24,20 +24,21 @@ export const GUIDE_AUTHOR: Author = { id: "seeguide", name: "SEEGuide", initials
 export function toAuthors(rows: AuthorRow[] | undefined, into: Authors = {}): Authors {
   for (const r of rows ?? []) {
     const name = r.name || "SEE member";
-    into[r.id] = { id: r.id, name, initials: r.initials || initialsOf(name), avatarUrl: r.avatar_url, hue: r.hue, isDemo: r.is_persona };
+    into[r.id] = { id: r.id, name, initials: r.initials || initialsOf(name), avatarUrl: r.avatar_url, hue: r.hue, isDemo: r.is_demo };
   }
   return into;
 }
 
 export type Me = {
   id: string; email: string | null; display_name: string; avatar_url: string | null; bio: string | null;
-  age: number | null; is_student: boolean | null; university: string | null; intentions: Mode[]; interests: string[]; onboarded: boolean;
-  city: string | null; connect_internationally: boolean; space_tour_done: boolean;
+  birth_date: string | null; is_student: boolean | null; university: string | null; intentions: Mode[]; interests: string[]; onboarded: boolean;
+  city: string | null; connect_internationally: boolean; space_tour_done: boolean; has_password: boolean; has_google: boolean; email_verified: boolean;
 };
-export type Comment = { id: string; user_id: string | null; persona_id: string | null; body: string; created_at: string };
-export type Post = { id: string; mode: Mode; user_id: string | null; persona_id: string | null; tag: string; body: string; created_at: string; cursor: string; likes: string[]; comments: Comment[] };
-export type Space = { id: string; name: string; mode: Mode; description: string; is_demo: boolean; persona_ids: string[]; member_count?: number };
-export type Message = { id: string; space_id: string; user_id: string | null; persona_id: string | null; kind: "text" | "guide" | "intro"; body: string; created_at: string; cursor: string };
+export type Comment = { id: string; user_id: string; body: string; created_at: string };
+export type Post = { id: string; mode: Mode; user_id: string; tag: string; body: string; created_at: string; cursor: string; like_count: number; liked: boolean; comments: Comment[] };
+export type Space = { id: string; name: string; mode: Mode; description: string; is_demo: boolean; member_count?: number };
+/** user_id is null for messages from SEEGuide. */
+export type Message = { id: string; space_id: string; user_id: string | null; kind: "text" | "guide" | "intro"; body: string; created_at: string; cursor: string };
 export type Game = { id: string; user_id: string; type: "two_truths" | "would_you_rather"; options: string[]; revealed: boolean; lie_index: number | null; created_at: string; votes: { user_id: string; choice: number }[] };
 
 export type PostsPage = { items: Post[]; authors: AuthorRow[]; next: string | null };
@@ -88,8 +89,8 @@ export const gamesQuery = (id: string) =>
     refetchInterval: 5000,
   });
 
-export function resolveAuthor(map: Authors | undefined, userId: string | null, personaId: string | null): Author {
-  const key = personaId ?? userId ?? "";
+export function resolveAuthor(map: Authors | undefined, userId: string | null): Author {
+  const key = userId ?? "";
   return map?.[key] ?? { id: key, name: "SEE member", initials: initialsOf("SEE member"), avatarUrl: null, hue: 100, isDemo: false };
 }
 
