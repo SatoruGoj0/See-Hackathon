@@ -8,7 +8,7 @@ import { api } from "@/lib/api";
 import { type Mode } from "@/lib/see";
 import { OTHER_UNIVERSITY, UNIVERSITIES } from "@/lib/universities";
 import { cn } from "@/lib/utils";
-import { LIMITS } from "../../../shared/validation";
+import { LIMITS, parseBirthDate } from "../../../shared/validation";
 
 export const Route = createFileRoute("/_authenticated/onboarding")({
   beforeLoad: ({ context }) => {
@@ -32,7 +32,7 @@ function Onboarding() {
   const navigate = useNavigate();
   const qc = useQueryClient();
   const [step, setStep] = useState<Step>("check");
-  const [age, setAge] = useState(me.age ? String(me.age) : "");
+  const [birthDate, setBirthDate] = useState(me.birth_date ?? "");
   const [student, setStudent] = useState<boolean | null>(me.is_student);
   const [uni, setUni] = useState(me.university ?? UNIVERSITIES[0]!);
   const [uniSearch, setUniSearch] = useState("");
@@ -41,9 +41,14 @@ function Onboarding() {
   const [city, setCity] = useState(me.city ?? "");
   const [intro, setIntro] = useState(me.bio ?? "");
 
-  const ageNum = Number(age);
-  const ageValid = Number.isInteger(ageNum) && ageNum >= LIMITS.ageMin && ageNum <= LIMITS.ageMax;
-  const checkValid = ageValid && student !== null && (!student || !!uni);
+  const birth = parseBirthDate(birthDate);
+  const checkValid = birth.ok && student !== null && (!student || !!uni);
+  // The date picker can't go past the day someone turns 16.
+  const latestBirthDate = (() => {
+    const d = new Date();
+    d.setFullYear(d.getFullYear() - LIMITS.ageMin);
+    return d.toISOString().slice(0, 10);
+  })();
 
   const save = useMutation({
     // skip = true sends the required answers only and leaves the "about you" fields empty
@@ -51,7 +56,7 @@ function Onboarding() {
       api("/me", {
         method: "PATCH",
         body: {
-          age: ageNum,
+          birth_date: birthDate,
           is_student: student,
           university: student ? uni : null,
           intentions,
@@ -96,10 +101,10 @@ function Onboarding() {
           <section className="mt-10 flex flex-1 flex-col">
             <h1 className="text-3xl font-semibold">Quick check</h1>
             <p className="mt-2 text-muted-foreground">Hi {me.display_name.split(" ")[0]}, just two things before we find your Space.</p>
-            <label htmlFor="age" className="mt-8 text-sm font-semibold">Age</label>
-            <input id="age" inputMode="numeric" value={age} onChange={(e) => setAge(e.target.value.replace(/\D/g, "").slice(0, 2))}
-              placeholder="e.g. 21" className="mt-2 h-14 rounded-2xl border border-input bg-card px-4 text-base outline-hidden focus:border-accent" />
-            {age && !ageValid && <p className="mt-2 text-sm text-destructive">You need to be at least {LIMITS.ageMin} to join SEE.</p>}
+            <label htmlFor="birth-date" className="mt-8 text-sm font-semibold">Date of birth</label>
+            <input id="birth-date" type="date" value={birthDate} max={latestBirthDate} onChange={(e) => setBirthDate(e.target.value)}
+              className="mt-2 h-14 rounded-2xl border border-input bg-card px-4 text-base outline-hidden focus:border-accent" />
+            {birthDate && !birth.ok && <p className="mt-2 text-sm text-destructive">{birth.error}.</p>}
 
             <p className="mt-8 text-sm font-semibold">Are you a university student?</p>
             <div role="radiogroup" className="mt-3 grid grid-cols-2 gap-3">

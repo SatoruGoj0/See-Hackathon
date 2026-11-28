@@ -1,21 +1,29 @@
 -- Run once as the postgres superuser:  sudo -u postgres psql -f server/roles.sql
--- Replace the CHANGE_ME passwords first (or set them afterwards with \password).
+-- Set the passwords afterwards with \password <role> (keeps them out of this file and shell history).
+-- Safe to run again: roles that already exist are skipped.
 
-CREATE ROLE see_owner  LOGIN PASSWORD 'CHANGE_ME_OWNER';   -- runs migrations, owns tables
-CREATE ROLE see_chat   LOGIN PASSWORD 'CHANGE_ME_CHAT';    -- chat VPS
-CREATE ROLE see_matching LOGIN PASSWORD 'CHANGE_ME_MATCHING'; -- matching VPS
+DO $$
+DECLARE r TEXT;
+BEGIN
+    FOREACH r IN ARRAY ARRAY['see_owner', 'see_chat', 'see_matching', 'see_app'] LOOP
+        IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = r) THEN
+            EXECUTE format('CREATE ROLE %I LOGIN', r);
+        END IF;
+    END LOOP;
+END $$;
+-- see_owner     runs migrations and owns the tables
+-- see_chat      chat VPS
+-- see_matching  matching VPS
+-- see_app       SEE web app API
 
-CREATE DATABASE see OWNER see_owner;
+SELECT 'CREATE DATABASE see OWNER see_owner'
+WHERE NOT EXISTS (SELECT 1 FROM pg_database WHERE datname = 'see')\gexec
 \connect see
 
 -- pgcrypto must be created by a superuser
 CREATE EXTENSION IF NOT EXISTS pgcrypto;
 
 REVOKE ALL ON SCHEMA public FROM PUBLIC;
-GRANT USAGE ON SCHEMA public TO see_chat, see_matching;
+GRANT USAGE ON SCHEMA public TO see_chat, see_matching, see_app;
 
--- App roles can read/write rows but never DELETE (soft-delete only) or change the schema.
-ALTER DEFAULT PRIVILEGES FOR ROLE see_owner IN SCHEMA public
-    GRANT SELECT, INSERT, UPDATE ON TABLES TO see_chat, see_matching;
-ALTER DEFAULT PRIVILEGES FOR ROLE see_owner IN SCHEMA public
-    GRANT USAGE, SELECT ON SEQUENCES TO see_chat, see_matching;
+-- Table rights are granted per role in migrations (see 0003). No role gets DELETE: rows are soft-deleted.

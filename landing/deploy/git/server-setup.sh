@@ -4,6 +4,9 @@
 set -euo pipefail
 
 APP_DIR="${APP_DIR:-/opt/see}"
+# Folder inside the repository that holds docker-compose.yml ("landing" in See-Hackathon; "." if it's at the root)
+APP_SUBDIR="${APP_SUBDIR:-landing}"
+COMPOSE_DIR="$APP_DIR/$APP_SUBDIR"
 REPO_DIR="${REPO_DIR:-$HOME/see.git}"
 BRANCH="${BRANCH:-main}"
 
@@ -41,7 +44,7 @@ cat > "$REPO_DIR/hooks/post-receive" <<HOOK
 #!/usr/bin/env bash
 # Deploys pushes to $BRANCH into $APP_DIR and rebuilds the Docker stack.
 set -uo pipefail
-export APP_DIR="$APP_DIR" GIT_DIR="$REPO_DIR" BRANCH="$BRANCH"
+export APP_DIR="$APP_DIR" COMPOSE_DIR="$COMPOSE_DIR" GIT_DIR="$REPO_DIR" BRANCH="$BRANCH"
 exec "$REPO_DIR/hooks/deploy.sh"
 HOOK
 chmod +x "$REPO_DIR/hooks/post-receive"
@@ -67,13 +70,13 @@ fi
 exec 9>"$GIT_DIR/deploy.lock"
 flock -n 9 || fail "another deploy is running"
 
-[[ -f "$APP_DIR/.env" ]] || fail "$APP_DIR/.env is missing. Create it: cp $APP_DIR/.env.example $APP_DIR/.env (see deploy/DEPLOY.md)"
+[[ -f "$COMPOSE_DIR/.env" ]] || fail "$COMPOSE_DIR/.env is missing. Create it from .env.example (see deploy/DEPLOY.md)"
 
 previous="$(cat "$APP_DIR/.deployed" 2>/dev/null || true)"
 log "deploying $BRANCH ${target:0:8} (previous: ${previous:0:8})"
 
-checkout() { git --work-tree="$APP_DIR" checkout -f -q "$1" -- . && git --work-tree="$APP_DIR" clean -fdq -e .env -e .deployed; }
-build()    { (cd "$APP_DIR" && docker compose up -d --build --remove-orphans); }
+checkout() { git --work-tree="$APP_DIR" checkout -f -q "$1" -- . && git --work-tree="$APP_DIR" clean -fdq -e .env -e .deployed -e certs; }
+build()    { (cd "$COMPOSE_DIR" && docker compose up -d --build --remove-orphans); }
 healthy()  {
   for _ in $(seq 1 30); do
     if curl -fsS http://127.0.0.1:8787/api/health >/dev/null 2>&1 && curl -fsS -o /dev/null http://127.0.0.1:3000/; then return 0; fi
@@ -103,21 +106,34 @@ fail "build or health check failed. Check: cd $APP_DIR && docker compose logs --
 DEPLOY
 chmod +x "$REPO_DIR/hooks/deploy.sh"
 
-if [[ ! -f "$APP_DIR/.env" ]]; then
-  say "Creating $APP_DIR/.env"
-  read -rp "Site URL (e.g. https://see.example.com): " app_url
+if [[ ! -f "$COMPOSE_DIR/.env" ]]; then
+  say "Creating $COMPOSE_DIR/.env"
+  mkdir -p "$COMPOSE_DIR"
+  read -rp "Site URL (e.g. https://app.getseeapp.com): " app_url
   app_url="${app_url%/}"
   [[ "$app_url" =~ ^https?:// ]] || die "URL must start with https:// (or http:// for testing)"
-  read -rp "Google OAuth client ID: " gid
-  read -rsp "Google OAuth client secret (hidden): " gsecret; echo
+  read -rp "Google OAuth client ID (Enter to skip, email sign-in still works): " gid
+  gsecret=""
+  [[ -n "$gid" ]] && { read -rsp "Google OAuth client secret (hidden): " gsecret; echo; }
+  read -rsp "Resend API key (Enter to skip, emails then go to the API log): " resend_key; echo
   umask 077
-  cat > "$APP_DIR/.env" <<ENV
+  cat > "$COMPOSE_DIR/.env" <<ENV
 APP_URL=$app_url
-POSTGRES_PASSWORD=$(openssl rand -hex 24)
+ENCRYPTION_KEYS=1:$(openssl rand -base64 32)
+ENCRYPTION_KEY_ID=1
 GOOGLE_CLIENT_ID=$gid
 GOOGLE_CLIENT_SECRET=$gsecret
+RESEND_API_KEY=$resend_key
+EMAIL_FROM=SEE <no-reply@getseeapp.com>
+# Database in Docker on this server. To use a separate DB server instead,
+# remove COMPOSE_PROFILES and set DATABASE_URL (see deploy/DEPLOY.md).
+COMPOSE_PROFILES=db
+POSTGRES_PASSWORD=$(openssl rand -hex 24)
+SEE_OWNER_PASSWORD=$(openssl rand -hex 24)
+SEE_APP_PASSWORD=$(openssl rand -hex 24)
 ENV
-  echo "Saved (permissions 600). Postgres password was generated automatically."
+  echo "Saved (permissions 600). Database passwords and the encryption key were generated."
+  echo "Back up ENCRYPTION_KEYS somewhere safe: without it, chat messages and intros can't be read."
 fi
 
 say "Done"
@@ -127,6 +143,7 @@ Push target for your computer:
 
 Next: run deploy/git/deploy.ps1 on Windows (or: git remote add prod <target> && git push prod $BRANCH).
 Deploy log: $REPO_DIR/deploy.log
+Settings:   $COMPOSE_DIR/.env
 MSG
 [[ "${NEED_RELOGIN:-0}" == 1 ]] && echo "IMPORTANT: you were added to the docker group. Log out and back in before the first push."
 exit 0

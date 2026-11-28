@@ -37,7 +37,7 @@ function SpacePage() {
   if (space.isPending) return <p className="text-muted-foreground">Loading Space…</p>;
   if (space.isError || !space.data.space) return <p>This Space isn't available. <Link to="/app/spaces" className="underline">Back to Spaces</Link></p>;
   const { space: s, memberIds, authors } = space.data;
-  const members = [...s.persona_ids, ...memberIds].map((id) => resolveAuthor(authors, id, null));
+  const members = memberIds.map((id) => resolveAuthor(authors, id));
   return (
     <div className={s.mode === "friendship" ? "theme-friendship" : "theme-collaboration"}>
       <div className="grid grid-cols-[auto_minmax(0,1fr)_auto] items-center gap-3">
@@ -191,7 +191,7 @@ function Chat({ spaceId }: { spaceId: string }) {
         {chat.isSuccess && messages.length === 0 && <p className="text-sm text-muted-foreground">No messages yet. Say hello.</p>}
         {messages.map((m) => {
           if (m.kind === "guide") {
-            const by = m.user_id ? resolveAuthor(authors, m.user_id, null).name : null;
+            const by = m.user_id ? resolveAuthor(authors, m.user_id).name : null;
             return (
               <div key={m.id} className="rounded-2xl bg-tint p-4 text-sm">
                 <p className="flex items-center gap-1.5 text-xs font-semibold uppercase tracking-widest text-primary"><Sparkle className="h-3.5 w-3.5" strokeWidth={1.5} /> SEEGuide{by && ` · shared by ${by}`}</p>
@@ -199,7 +199,7 @@ function Chat({ spaceId }: { spaceId: string }) {
               </div>
             );
           }
-          const a = m.user_id || m.persona_id ? resolveAuthor(authors, m.user_id, m.persona_id) : GUIDE_AUTHOR;
+          const a = m.user_id ? resolveAuthor(authors, m.user_id) : GUIDE_AUTHOR;
           const mine = m.user_id === me.id;
           return (
             <div key={m.id} className={cn("flex gap-2", mine && "flex-row-reverse")}>
@@ -315,7 +315,7 @@ function NewWouldYouRather({ spaceId }: { spaceId: string }) {
 function GameCard({ game, spaceId, authors }: { game: Game; spaceId: string; authors: Authors | undefined }) {
   const { me } = Route.useRouteContext();
   const qc = useQueryClient();
-  const author = resolveAuthor(authors, game.user_id, null);
+  const author = resolveAuthor(authors, game.user_id);
   const mine = game.user_id === me.id;
   const myVote = game.votes.find((v) => v.user_id === me.id)?.choice;
   const refresh = () => qc.invalidateQueries({ queryKey: ["games", spaceId] });

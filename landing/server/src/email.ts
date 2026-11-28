@@ -1,0 +1,51 @@
+// Sending email. In production through Resend (https://resend.com); without an API key the
+// message is printed to the API log instead, which is handy on a laptop.
+
+export type Email = { to: string; subject: string; text: string; html: string };
+export type Mailer = (email: Email) => Promise<void>;
+
+export function resendMailer(apiKey: string, from: string, http: typeof fetch = fetch): Mailer {
+  return async (email) => {
+    const res = await http("https://api.resend.com/emails", {
+      method: "POST",
+      headers: { authorization: `Bearer ${apiKey}`, "content-type": "application/json" },
+      body: JSON.stringify({ from, to: [email.to], subject: email.subject, text: email.text, html: email.html }),
+      signal: AbortSignal.timeout(10_000),
+    });
+    if (!res.ok) throw new Error(`Resend answered ${res.status}: ${(await res.text()).slice(0, 300)}`);
+  };
+}
+
+export const logMailer: Mailer = async (email) => {
+  console.log(`[email] to ${email.to}: ${email.subject}\n${email.text}`);
+};
+
+const page = (title: string, intro: string, link: string, button: string, outro: string) => `<!doctype html>
+<html><body style="margin:0;padding:24px;background:#f6f3ea;font-family:system-ui,-apple-system,sans-serif;color:#1f3d33">
+<div style="max-width:480px;margin:0 auto;background:#fffdf8;border-radius:16px;padding:32px">
+<p style="font-size:22px;font-weight:800;margin:0 0 24px">SEE</p>
+<h1 style="font-size:20px;margin:0 0 12px">${title}</h1>
+<p style="margin:0 0 24px;line-height:1.5">${intro}</p>
+<p style="margin:0 0 24px"><a href="${link}" style="display:inline-block;background:#1f3d33;color:#fff;text-decoration:none;padding:12px 24px;border-radius:999px;font-weight:600">${button}</a></p>
+<p style="margin:0;font-size:13px;line-height:1.5;color:#5b6f67">${outro}</p>
+</div></body></html>`;
+
+export function verifyEmailMessage(to: string, link: string): Email {
+  return {
+    to,
+    subject: "Confirm your email for SEE",
+    text: `Confirm your email for SEE by opening this link:\n${link}\n\nThe link works for 24 hours. If you didn't sign up for SEE, ignore this email.`,
+    html: page("Confirm your email", "Open the link to confirm this email for your SEE account.", link, "Confirm email",
+      "The link works for 24 hours. If you didn't sign up for SEE, ignore this email."),
+  };
+}
+
+export function resetPasswordMessage(to: string, link: string): Email {
+  return {
+    to,
+    subject: "Reset your SEE password",
+    text: `Set a new password for SEE by opening this link:\n${link}\n\nThe link works for 1 hour. If you didn't ask for this, ignore this email: your password stays the same.`,
+    html: page("Reset your password", "Open the link to set a new password for your SEE account.", link, "Set a new password",
+      "The link works for 1 hour. If you didn't ask for this, ignore this email: your password stays the same."),
+  };
+}

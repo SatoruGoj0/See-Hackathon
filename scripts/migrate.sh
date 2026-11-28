@@ -17,18 +17,24 @@ PSQL=(psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -X -q)
 
 for file in "$DIR"/*.sql; do
   version="$(basename "$file" .sql)"
-  applied="$("${PSQL[@]}" -tAc "SELECT 1 FROM schema_migrations WHERE version = '$version'")"
+  # Only names like 0003_add_posts; anything else is refused, not run.
+  if [[ ! "$version" =~ ^[0-9]{4}_[a-z0-9_]+$ ]]; then
+    echo "refuse $version: name must look like 0001_some_change.sql" >&2
+    exit 1
+  fi
+  # The version goes to psql as a variable (:'v'), never pasted into the SQL text.
+  applied="$(echo "SELECT 1 FROM schema_migrations WHERE version = :'v'" | "${PSQL[@]}" -tA -v v="$version")"
   if [[ "$applied" == "1" ]]; then
     echo "skip   $version"
     continue
   fi
   if [[ "${1:-}" == "--baseline" ]]; then
-    "${PSQL[@]}" -c "INSERT INTO schema_migrations (version) VALUES ('$version')"
+    echo "INSERT INTO schema_migrations (version) VALUES (:'v')" | "${PSQL[@]}" -v v="$version"
     echo "record $version (baseline)"
     continue
   fi
   echo "apply  $version"
-  "${PSQL[@]}" --single-transaction -f "$file" \
-    -c "INSERT INTO schema_migrations (version) VALUES ('$version')"
+  { cat "$file"; echo; echo "INSERT INTO schema_migrations (version) VALUES (:'v');"; } \
+    | "${PSQL[@]}" --single-transaction -v v="$version"
 done
 echo "done"
