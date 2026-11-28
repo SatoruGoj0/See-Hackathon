@@ -1,6 +1,7 @@
 import { serve } from "@hono/node-server";
 import { createApp } from "./app.ts";
 import { createPool, loadConfig, loadEnvFiles } from "./config.ts";
+import { logMailer, resendMailer } from "./email.ts";
 import { migrate } from "./migrate.ts";
 
 // Load .env from server/ or project root when running directly outside Docker.
@@ -13,11 +14,19 @@ pool.on("error", (error) => console.error("Postgres pool error", error.message))
 
 if (config.db.migrateOnStart) await migrate(pool);
 
+// Emails (confirmation and password reset) go through Resend. Without a key they're printed to the log.
+const resendKey = process.env["RESEND_API_KEY"]?.trim();
+const mailer = resendKey
+  ? resendMailer(resendKey, process.env["EMAIL_FROM"]?.trim() || "SEE <no-reply@getseeapp.com>")
+  : logMailer;
+if (!resendKey) console.warn("RESEND_API_KEY not set: emails are printed to this log instead of being sent");
+
 const app = createApp({
   pool,
   appUrl: config.appUrl,
   allowedOrigins: config.allowedOrigins,
   google: config.google,
+  mailer,
   sessionDays: config.sessionDays,
   internalApiKey: config.internalApiKey,
   matching: config.matching,

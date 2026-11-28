@@ -1,55 +1,7 @@
-// Encryption and password hashing. No database needed: cd server && npm test
+// Password hashing and emails. No database needed: cd server && npm test
 import assert from "node:assert/strict";
-import { randomBytes } from "node:crypto";
 import { describe, it } from "node:test";
-import { bioAad, decrypt, decryptPacked, encrypt, encryptPacked, loadKeyRing, messageAad } from "../src/crypto.ts";
 import { hashPassword, verifyPassword } from "../src/passwords.ts";
-
-const k1 = randomBytes(32).toString("base64url");
-const k2 = randomBytes(32).toString("base64");
-
-describe("encryption", () => {
-  const ring = loadKeyRing(`1:${k1},2:${k2}`, 2);
-
-  it("round-trips a message and uses a new IV every time", () => {
-    const aad = messageAad("room", "msg");
-    const a = encrypt(ring, "Привет, Space!", aad);
-    const b = encrypt(ring, "Привет, Space!", aad);
-    assert.notDeepEqual(a.iv, b.iv);
-    assert.equal(a.keyId, 2);
-    assert.equal(decrypt(ring, a, aad), "Привет, Space!");
-  });
-
-  it("refuses a ciphertext moved to another message or room", () => {
-    const e = encrypt(ring, "secret", messageAad("room-1", "msg-1"));
-    assert.equal(decrypt(ring, e, messageAad("room-1", "msg-2")), null);
-    assert.equal(decrypt(ring, e, messageAad("room-2", "msg-1")), null);
-  });
-
-  it("refuses tampered data", () => {
-    const aad = bioAad("u1");
-    const e = encrypt(ring, "secret", aad);
-    e.body[0] = e.body[0]! ^ 1;
-    assert.equal(decrypt(ring, e, aad), null);
-  });
-
-  it("still reads rows written with an older key", () => {
-    const old = loadKeyRing(`1:${k1}`, 1);
-    const e = encrypt(old, "old row", bioAad("u1"));
-    assert.equal(decrypt(ring, e, bioAad("u1")), "old row");
-  });
-
-  it("packs the bio into one value", () => {
-    const { packed, keyId } = encryptPacked(ring, "Hi, I like hiking", bioAad("u1"));
-    assert.equal(decryptPacked(ring, packed, keyId, bioAad("u1")), "Hi, I like hiking");
-    assert.equal(decryptPacked(ring, packed, keyId, bioAad("u2")), null);
-  });
-
-  it("rejects bad key settings", () => {
-    assert.throws(() => loadKeyRing("1:short", 1));
-    assert.throws(() => loadKeyRing(`1:${k1}`, 2));
-  });
-});
 
 describe("passwords", () => {
   it("hashes with a random salt and verifies", async () => {

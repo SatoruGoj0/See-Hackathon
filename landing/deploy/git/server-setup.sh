@@ -119,21 +119,21 @@ if [[ ! -f "$COMPOSE_DIR/.env" ]]; then
   umask 077
   cat > "$COMPOSE_DIR/.env" <<ENV
 APP_URL=$app_url
-ENCRYPTION_KEYS=1:$(openssl rand -base64 32)
-ENCRYPTION_KEY_ID=1
 GOOGLE_CLIENT_ID=$gid
 GOOGLE_CLIENT_SECRET=$gsecret
 RESEND_API_KEY=$resend_key
 EMAIL_FROM=SEE <no-reply@getseeapp.com>
-# Database in Docker on this server. To use a separate DB server instead,
-# remove COMPOSE_PROFILES and set DATABASE_URL (see deploy/DEPLOY.md).
-COMPOSE_PROFILES=db
+# Database in Docker on this server (see deploy/DEPLOY.md for an external one).
 POSTGRES_PASSWORD=$(openssl rand -hex 24)
-SEE_OWNER_PASSWORD=$(openssl rand -hex 24)
-SEE_APP_PASSWORD=$(openssl rand -hex 24)
+# Matching engine and chat server. They call /api/internal/* with INTERNAL_API_KEY.
+MATCHING_ENGINE_URL=
+MATCHING_ENGINE_API_KEY=
+CHAT_SERVER_URL=
+CHAT_SERVER_API_KEY=
+INTERNAL_API_KEY=$(openssl rand -hex 32)
 ENV
-  echo "Saved (permissions 600). Database passwords and the encryption key were generated."
-  echo "Back up ENCRYPTION_KEYS somewhere safe: without it, chat messages and intros can't be read."
+  echo "Saved (permissions 600). The database password and INTERNAL_API_KEY were generated."
+  echo "Add MATCHING_ENGINE_URL and its key to $COMPOSE_DIR/.env when the matching engine is ready."
 fi
 
 say "Done"

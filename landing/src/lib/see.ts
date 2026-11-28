@@ -10,8 +10,8 @@ export const FEED_SCOPES: FeedScope[] = ["in", "out"];
 export const FEED_SCOPE_LABEL: Record<FeedScope, string> = { in: "In network", out: "Out network" };
 
 export type Author = { id: string; name: string; initials: string; avatarUrl: string | null; hue: number; isDemo: boolean };
-/** Author as the API returns it, alongside the content that references it. is_demo marks sample members. */
-export type AuthorRow = { id: string; name: string; initials: string | null; avatar_url: string | null; hue: number; is_demo: boolean };
+/** Author as the API returns it, alongside the content that references it. is_persona marks sample members of the test account. */
+export type AuthorRow = { id: string; name: string; initials: string | null; avatar_url: string | null; hue: number; is_persona: boolean };
 export type Authors = Record<string, Author>;
 
 export function initialsOf(name: string) {
@@ -24,7 +24,7 @@ export const GUIDE_AUTHOR: Author = { id: "seeguide", name: "SEEGuide", initials
 export function toAuthors(rows: AuthorRow[] | undefined, into: Authors = {}): Authors {
   for (const r of rows ?? []) {
     const name = r.name || "SEE member";
-    into[r.id] = { id: r.id, name, initials: r.initials || initialsOf(name), avatarUrl: r.avatar_url, hue: r.hue, isDemo: r.is_demo };
+    into[r.id] = { id: r.id, name, initials: r.initials || initialsOf(name), avatarUrl: r.avatar_url, hue: r.hue, isDemo: r.is_persona };
   }
   return into;
 }
