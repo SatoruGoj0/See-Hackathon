@@ -85,5 +85,9 @@
 - The app header and the sticky feed toolbar share `--app-header-height`.
 
 ## Tests
-- `bun run test` for the web app, `cd server && npm test` for the API and shared rules
+- `bun run test` for the web app (vitest + jsdom), `cd server && npm test` for the API and shared rules
   (API tests need `TEST_DATABASE_URL`; they create a temporary schema and drop it afterwards).
+- Web app tests live next to the code (`src/lib/*.test.ts`) and in `src/test/`: routes, the test
+  account (`demo.ts`), the API client, device settings (including that the `<head>` script matches
+  `applyPreferences`), which browser notifications to show (`notifications.ts`) and photo checks.
+  Keep logic that needs testing out of components and hooks, as `pickNotifications` is.
