@@ -63,6 +63,8 @@ export type Queryable = Pick<pg.Pool, "query">;
 
 export type EmailTokenPurpose = "verify_email" | "reset_password";
 
+const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
 /**
  * Main database access layer for SEE.
  * Encapsulates all PostgreSQL reads, writes, and multi-table transactions used by the API,
@@ -429,6 +431,11 @@ export function createDb(pool: pg.Pool) {
     return { space: s, memberIds, authors: await getAuthors(memberIds, s.persona_ids ?? []) };
   }
 
+  async function getSpaceByExternalRoomId(externalRoomId: string) {
+    const { rows } = await q(`SELECT * FROM spaces WHERE external_room_id = $1 LIMIT 1`, [externalRoomId]);
+    return rows[0] ?? null;
+  }
+
   /**
    * Creates a real (or demo) Space with matched members, compatibility metadata, optional
    * SEEGuide welcome message, and member intros, all in one atomic transaction.
@@ -457,7 +464,11 @@ export function createDb(pool: pg.Pool) {
       const space = rows[0]!;
       const addedMemberIds: string[] = [];
 
-      const members = [...new Set((input.memberIds ?? []).filter(Boolean))];
+      const uuidMembers = [...new Set((input.memberIds ?? []).filter((id) => UUID_RE.test(id)))];
+      const existingUsers = uuidMembers.length
+        ? await q<{ id: string }>(`SELECT id FROM users WHERE id = ANY($1::uuid[])`, [uuidMembers], client)
+        : { rows: [] };
+      const members = existingUsers.rows.map((r) => r.id);
       for (const memberId of members) {
         if (input.respectExits !== false) {
           const exited = await q(
@@ -1067,11 +1078,19 @@ export function createDb(pool: pg.Pool) {
     const { rows } = await q<{
       id: string;
       space_id: string | null;
+      matching_space_id: string | null;
       creator_user_id: string;
       partner_id: string | null;
       max_seats: number;
       status: string;
-    }>(`SELECT id, space_id, creator_user_id, partner_id, max_seats, status FROM meetups WHERE id = $1`, [meetupId]);
+    }>(
+      `SELECT mt.id, mt.space_id, s.external_room_id AS matching_space_id,
+              mt.creator_user_id, mt.partner_id, mt.max_seats, mt.status
+       FROM meetups mt
+       LEFT JOIN spaces s ON s.id = mt.space_id
+       WHERE mt.id = $1`,
+      [meetupId],
+    );
     return rows[0] ?? null;
   }
 
@@ -1187,6 +1206,7 @@ export function createDb(pool: pg.Pool) {
     isSpaceMember,
     listUserSpaces,
     getSpaceWithMembers,
+    getSpaceByExternalRoomId,
     createSpace,
     addMemberToSpace,
     removeMemberFromSpace,

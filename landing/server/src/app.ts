@@ -26,6 +26,7 @@ import {
   parseProfilePatch,
   parseRegistration,
   parseVoteChoice,
+  type Mode,
   type Result,
 } from "../../shared/validation.ts";
 import { createChatClient, createMatchingClient } from "./clients.ts";
@@ -416,36 +417,53 @@ export function createApp(cfg: AppConfig) {
   });
 
   /**
-   * After onboarding or a profile update, asks the Matching Engine VPS for Spaces.
-   * Until it answers with a match, the user has no Spaces; the engine can also add them later
-   * through /api/internal.
+   * After onboarding or a matching request, syncs the user with the Matching Engine VPS,
+   * persists any returned Spaces in Postgres (linking `external_room_id` to `space_id`),
+   * and syncs the rooms with the Chat VPS.
    */
-  async function assignSpacesForUser(userId: string) {
-    if (matching.isConfigured) {
-      const user = await db.getUserById(userId);
-      if (user) {
-        const res = await matching.requestMatch(user);
-        if (res.ok && Array.isArray(res.data.spaces) && res.data.spaces.length > 0) {
-          for (const proposal of res.data.spaces) {
-            if (!proposal.name || !isMode(proposal.mode) || !Array.isArray(proposal.memberIds)) continue;
-            const created = await db.createSpace({
-              name: cleanText(proposal.name, 120) || "SEE Space",
-              mode: proposal.mode,
-              description: cleanText(proposal.description, 500),
-              city: cleanText(proposal.city, LIMITS.city) || null,
-              memberIds: proposal.memberIds,
-              matchScore: proposal.matchScore ?? null,
-              matchReasons: proposal.matchReasons ?? [],
-              recommendedPartners: proposal.recommendedPartners ?? [],
-              welcomeMessage: proposal.welcomeMessage ?? null,
-            });
-            await chat
-              .syncSpace({ id: created.space.id, name: created.space.name, mode: created.space.mode }, created.addedMemberIds)
-              .catch(() => {});
-          }
+  async function assignSpacesForUser(
+    userId: string,
+    opts: { mode?: Mode; minGroupSize?: number; maxGroupSize?: number } = {},
+  ) {
+    if (!matching.isConfigured) return [];
+    const user = await db.getUserById(userId);
+    if (!user) return [];
+
+    const res = await matching.requestMatch(user, opts);
+    if (!res.ok || !Array.isArray(res.data.spaces) || res.data.spaces.length === 0) {
+      return [];
+    }
+
+    const createdSpaces: any[] = [];
+    for (const proposal of res.data.spaces) {
+      if (!proposal.name || !isMode(proposal.mode) || !Array.isArray(proposal.memberIds)) continue;
+      if (proposal.matchingSpaceId) {
+        const existing = await db.getSpaceByExternalRoomId(proposal.matchingSpaceId);
+        if (existing) {
+          createdSpaces.push(existing);
+          continue;
         }
       }
+      const created = await db.createSpace({
+        name: cleanText(proposal.name, 120) || "SEE Space",
+        mode: proposal.mode,
+        description: cleanText(proposal.description, 500),
+        city: cleanText(proposal.city, LIMITS.city) || null,
+        memberIds: proposal.memberIds,
+        matchScore: proposal.matchScore ?? null,
+        matchReasons: proposal.matchReasons ?? [],
+        recommendedPartners: proposal.recommendedPartners ?? [],
+        externalRoomId: proposal.matchingSpaceId ?? null,
+        welcomeMessage: proposal.welcomeMessage ?? null,
+      });
+      createdSpaces.push(created.space);
+      await chat
+        .syncSpace({ id: created.space.id, name: created.space.name, mode: created.space.mode }, created.addedMemberIds)
+        .catch((err) => {
+          console.warn("Chat syncSpace failed:", err instanceof Error ? err.message : err);
+        });
     }
+    return createdSpaces;
   }
 
   // ---------- Profile ----------
@@ -490,10 +508,12 @@ export function createApp(cfg: AppConfig) {
       minGroupSize: parsed.value.min_group_size,
       maxGroupSize: parsed.value.max_group_size,
     });
-    if (matching.isConfigured) {
-      await matching.requestMatch(me, { mode: parsed.value.mode }).catch(() => {});
-    }
-    return c.json({ ok: true, request, matchingConfigured: matching.isConfigured });
+    const matchedSpaces = await assignSpacesForUser(uid(c), {
+      mode: parsed.value.mode,
+      minGroupSize: parsed.value.min_group_size,
+      maxGroupSize: parsed.value.max_group_size,
+    });
+    return c.json({ ok: true, request, matchingConfigured: matching.isConfigured, spaces: matchedSpaces });
   });
 
   // ---------- Feeds ----------
@@ -670,7 +690,7 @@ export function createApp(cfg: AppConfig) {
 
     const city = spaceData.space.city ?? "Tbilisi";
     const [spaceDetail, cityPartners, tbilisiEvents, members] = await Promise.all([
-      matching.getSpaceDetail(spaceId).catch(() => null),
+      matching.getSpaceDetail(spaceData.space.external_room_id || spaceId).catch(() => null),
       matching.getPartners(city).catch(() => []),
       db.listTbilisiEvents({ city }),
       db.getUsersByIds(spaceData.memberIds),
@@ -897,7 +917,7 @@ export function createApp(cfg: AppConfig) {
     }
 
     if (parsed.value === "going") {
-      sendMeetupFeedbackAsync(uid(c), meetup.space_id, "meetup_rsvp", meetup.partner_id);
+      sendMeetupFeedbackAsync(uid(c), meetup.matching_space_id || meetup.space_id, "meetup_rsvp", meetup.partner_id);
     }
     void syncMeetupChat(result.meetup?.chat_space_id ?? null, uid(c), parsed.value === "going");
 

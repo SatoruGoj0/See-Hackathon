@@ -1,4 +1,4 @@
-import type { Mode } from "../../shared/validation.ts";
+import { normalizeIntentions, type Mode } from "../../shared/validation.ts";
 import type { ChatServiceConfig, RemoteServiceConfig } from "./config.ts";
 import type { UserRecord } from "./db.ts";
 
@@ -50,7 +50,26 @@ export type MatchingSpaceDetail = {
   member_profiles?: MatchingMemberProfile[];
 };
 
+export type MatchingSpaceRecord = {
+  space_id: string;
+  intention: Mode;
+  city: string;
+  member_ids: string[];
+  shared_ground_pct?: number;
+  metrics?: Record<string, number>;
+  why_together_cards?: Record<string, unknown>[];
+  seeguide_context?: {
+    suggested_space_title?: string;
+    why_together_summary?: string;
+    shared_hooks?: string[];
+    starter_icebreakers?: string[];
+    [k: string]: unknown;
+  };
+  recommended_partners?: PartnerVenue[];
+};
+
 export type MatchSpaceProposal = {
+  matchingSpaceId?: string;
   name: string;
   mode: Mode;
   description?: string;
@@ -109,6 +128,87 @@ async function checkRemoteHealth(cfg: RemoteServiceConfig, http: typeof fetch): 
   return { configured: true, reachable: false, status: res.status, error: res.error };
 }
 
+const VALID_SEGMENTS = new Set([
+  "georgian_student",
+  "international_student",
+  "entrepreneur_builder",
+  "creative_pro",
+]);
+
+function clampGroupSize(value: number, min: number, max: number): number {
+  const n = Number.isFinite(value) ? Math.trunc(value) : min;
+  return Math.min(max, Math.max(min, n));
+}
+
+function buildUserUpsertPayload(user: UserRecord, intention: Mode, status: "waiting" | "in_space" | "inactive" = "waiting") {
+  const ext = user as UserRecord & {
+    name?: string;
+    username?: string;
+    district?: string;
+    languages?: string[];
+    segment?: string;
+    availability_slots?: string[];
+    values?: string[];
+    goals?: string[];
+    skills_have?: string[];
+    skills_need?: string[];
+    primary_role?: string;
+    social_style?: Record<string, number>;
+  };
+  const segment =
+    ext.segment && VALID_SEGMENTS.has(ext.segment)
+      ? ext.segment
+      : user.is_student
+        ? "georgian_student"
+        : "entrepreneur_builder";
+  return {
+    user_id: user.id,
+    name: ext.name || user.display_name || ext.username || user.email || user.id,
+    avatar_url: user.avatar_url ?? null,
+    intention,
+    status,
+    city: user.city || "Tbilisi",
+    district: ext.district || "Vera",
+    languages: Array.isArray(ext.languages) && ext.languages.length ? ext.languages : ["en", "ka"],
+    segment,
+    open_to_cultural_mix: user.connect_internationally ?? true,
+    availability_slots:
+      Array.isArray(ext.availability_slots) && ext.availability_slots.length
+        ? ext.availability_slots
+        : ["weekday_evening", "weekend_afternoon"],
+    interests: user.interests ?? [],
+    values: Array.isArray(ext.values) ? ext.values : [],
+    goals: Array.isArray(ext.goals) ? ext.goals : [],
+    skills_have: Array.isArray(ext.skills_have) ? ext.skills_have : [],
+    skills_need: Array.isArray(ext.skills_need) ? ext.skills_need : [],
+    primary_role: ext.primary_role || "general",
+    social_style: ext.social_style ?? { extraversion: 0.5, depth: 0.5, pace: 0.5 },
+  };
+}
+
+function mapMatchingSpaceProposal(space: MatchingSpaceRecord): MatchSpaceProposal {
+  const ctx = space.seeguide_context;
+  const summary = typeof ctx?.why_together_summary === "string" ? ctx.why_together_summary.trim() : "";
+  const firstIcebreaker =
+    Array.isArray(ctx?.starter_icebreakers) && typeof ctx.starter_icebreakers[0] === "string"
+      ? ctx.starter_icebreakers[0].trim()
+      : "";
+  const welcomeMessage = [summary, firstIcebreaker].filter(Boolean).join("\n\n") || undefined;
+
+  return {
+    matchingSpaceId: space.space_id,
+    name: ctx?.suggested_space_title?.trim() || "SEE Space",
+    mode: space.intention,
+    description: summary,
+    city: space.city,
+    memberIds: Array.isArray(space.member_ids) ? space.member_ids : [],
+    matchScore: space.shared_ground_pct,
+    matchReasons: space.why_together_cards ?? [],
+    recommendedPartners: space.recommended_partners ?? [],
+    welcomeMessage,
+  };
+}
+
 /**
  * HTTP client for the external Matching Engine VPS.
  * When `MATCHING_ENGINE_URL` is unset, `isConfigured` is false and callers fall back safely.
@@ -118,35 +218,132 @@ export function createMatchingClient(cfg: RemoteServiceConfig, http: typeof fetc
     isConfigured: Boolean(cfg.url),
     url: cfg.url,
     health: () => checkRemoteHealth(cfg, http),
-    /** Asks the Matching Engine VPS to match a user (or queue them) and optionally return Space proposals. */
-    async requestMatch(user: UserRecord, opts: { mode?: Mode } = {}) {
-      return callJson<{ spaces?: MatchSpaceProposal[]; matchedSpaceIds?: string[]; queued?: boolean }>(
-        cfg,
-        http,
-        "/match",
-        {
+    /** Syncs the user to `/api/v1/users` and runs `/api/v1/spaces/match` for each target intention. */
+    async requestMatch(
+      user: UserRecord,
+      opts: { mode?: Mode; minGroupSize?: number; maxGroupSize?: number } = {},
+    ): Promise<
+      | { ok: true; status: number; data: { spaces: MatchSpaceProposal[] } }
+      | { ok: false; status: number; error: string }
+    > {
+      if (!cfg.url) return { ok: false, status: 503, error: "Service not configured" };
+
+      const normalized = normalizeIntentions(user.intentions);
+      const targetIntentions: Mode[] = opts.mode
+        ? [opts.mode]
+        : normalized.length
+          ? normalized
+          : ["friendship"];
+
+      const envMin = Number(process.env["MATCHING_MIN_GROUP_SIZE"] || 4);
+      const minSize = clampGroupSize(opts.minGroupSize ?? envMin, 2, 6);
+      const maxSize = clampGroupSize(opts.maxGroupSize ?? 6, minSize, 6);
+
+      const proposals: MatchSpaceProposal[] = [];
+      let anySucceeded = false;
+      let lastFailure: { ok: false; status: number; error: string } | null = null;
+
+      for (const intention of targetIntentions) {
+        const upsertRes = await callJson(cfg, http, "/api/v1/users", {
           method: "POST",
-          body: {
-            user_id: user.id,
-            mode: opts.mode ?? null,
-            intentions: user.intentions,
-            interests: user.interests,
-            city: user.city,
-            connect_internationally: user.connect_internationally,
-            age: user.age,
-            is_student: user.is_student,
-            university: user.university,
+          body: buildUserUpsertPayload(user, intention, "waiting"),
+        });
+        if (!upsertRes.ok) {
+          console.warn(
+            `Matching Engine POST /api/v1/users failed for user ${user.id} (${intention}, HTTP ${upsertRes.status}): ${upsertRes.error}`,
+          );
+          lastFailure = upsertRes;
+          continue;
+        }
+
+        const matchRes = await callJson<{ spaces?: MatchingSpaceRecord[] }>(
+          cfg,
+          http,
+          "/api/v1/spaces/match",
+          {
+            method: "POST",
+            body: {
+              city: user.city || "Tbilisi",
+              intention,
+              min_size: minSize,
+              max_size: maxSize,
+              dry_run: false,
+            },
           },
-        },
-      );
+        );
+        if (!matchRes.ok) {
+          console.warn(
+            `Matching Engine POST /api/v1/spaces/match failed (${intention}, HTTP ${matchRes.status}): ${matchRes.error}`,
+          );
+          lastFailure = matchRes;
+          continue;
+        }
+
+        anySucceeded = true;
+        const spaces = Array.isArray(matchRes.data.spaces) ? matchRes.data.spaces : [];
+        for (const space of spaces) {
+          proposals.push(mapMatchingSpaceProposal(space));
+        }
+      }
+
+      if (!anySucceeded && lastFailure) return lastFailure;
+      return { ok: true, status: 200, data: { spaces: proposals } };
     },
-    /** Notifies the Matching Engine VPS when a user leaves a Space so matching state stays in sync. */
+    /** Resets the user's Matching Engine status back to `"waiting"` when they leave a Space. */
     async notifySpaceLeft(spaceId: string, userId: string) {
       if (!cfg.url) return;
-      await callJson(cfg, http, "/events/space-left", {
+      const existing = await callJson<Record<string, unknown>>(
+        cfg,
+        http,
+        `/api/v1/users/${encodeURIComponent(userId)}`,
+      );
+      if (!existing.ok) {
+        if (existing.status !== 404) {
+          console.warn(
+            `Matching Engine GET /api/v1/users/${userId} on leave (${spaceId}) failed (${existing.status}): ${existing.error}`,
+          );
+        }
+        return;
+      }
+
+      const u = existing.data;
+      const upsertRes = await callJson(cfg, http, "/api/v1/users", {
         method: "POST",
-        body: { space_id: spaceId, user_id: userId },
+        body: {
+          user_id: typeof u["user_id"] === "string" && u["user_id"] ? u["user_id"] : userId,
+          name: typeof u["name"] === "string" && u["name"] ? u["name"] : userId,
+          avatar_url: (u["avatar_url"] as string | null | undefined) ?? null,
+          intention: u["intention"] === "collaboration" ? "collaboration" : "friendship",
+          status: "waiting",
+          city: typeof u["city"] === "string" && u["city"] ? u["city"] : "Tbilisi",
+          district: typeof u["district"] === "string" && u["district"] ? u["district"] : "Vera",
+          languages: Array.isArray(u["languages"]) && u["languages"].length ? u["languages"] : ["en", "ka"],
+          segment:
+            typeof u["segment"] === "string" && VALID_SEGMENTS.has(u["segment"])
+              ? u["segment"]
+              : "entrepreneur_builder",
+          open_to_cultural_mix:
+            typeof u["open_to_cultural_mix"] === "boolean" ? u["open_to_cultural_mix"] : true,
+          availability_slots: Array.isArray(u["availability_slots"])
+            ? u["availability_slots"]
+            : ["weekday_evening", "weekend_afternoon"],
+          interests: Array.isArray(u["interests"]) ? u["interests"] : [],
+          values: Array.isArray(u["values"]) ? u["values"] : [],
+          goals: Array.isArray(u["goals"]) ? u["goals"] : [],
+          skills_have: Array.isArray(u["skills_have"]) ? u["skills_have"] : [],
+          skills_need: Array.isArray(u["skills_need"]) ? u["skills_need"] : [],
+          primary_role: typeof u["primary_role"] === "string" && u["primary_role"] ? u["primary_role"] : "general",
+          social_style:
+            u["social_style"] && typeof u["social_style"] === "object"
+              ? u["social_style"]
+              : { extraversion: 0.5, depth: 0.5, pace: 0.5 },
+        },
       });
+      if (!upsertRes.ok) {
+        console.warn(
+          `Matching Engine POST /api/v1/users (reset to waiting on leave ${spaceId}) failed (${upsertRes.status}): ${upsertRes.error}`,
+        );
+      }
     },
     /** Fetches partner venues from Matching Engine (`GET /api/v1/partners`). */
     async getPartners(city?: string | null): Promise<PartnerVenue[]> {
