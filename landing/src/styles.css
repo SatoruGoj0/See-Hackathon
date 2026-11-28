@@ -108,8 +108,8 @@
   --brand-tint: oklch(0.93 0.035 186);
   --sage: oklch(0.76 0.05 128);
   --terracotta: oklch(0.62 0.09 50);
-  --friend: oklch(0.48 0.13 260);
-  --friend-tint: oklch(0.94 0.025 255);
+  --friend: oklch(0.438 0.086 237.3);
+  --friend-tint: oklch(0.92 0.03 234);
   --collab: oklch(0.508 0.076 119.9);
   --collab-tint: oklch(0.93 0.045 112);
   --destructive: oklch(0.577 0.2 27);
@@ -118,7 +118,7 @@
   --input: oklch(0.86 0.02 100);
   --ring: oklch(0.615 0.1 186);
   --chart-1: oklch(0.615 0.1 186);
-  --chart-2: oklch(0.48 0.13 260);
+  --chart-2: oklch(0.438 0.086 237.3);
   --chart-3: oklch(0.62 0.09 50);
   --chart-4: oklch(0.76 0.05 128);
   --chart-5: oklch(0.3 0.045 195);
@@ -134,15 +134,26 @@
 }
 
 /* Mode themes for the signed-in app */
+/* Friendship palette: Merino #F5EEDD, Rock Blue #84B3CE, Venice Blue #16587B */
 .theme-friendship {
-  --primary: oklch(0.48 0.13 260);
-  --accent: oklch(0.56 0.14 250);
-  --ring: oklch(0.56 0.14 250);
-  --tint: oklch(0.94 0.025 255);
-  --secondary: oklch(0.92 0.03 255);
-  --secondary-foreground: oklch(0.3 0.09 262);
-  --sidebar-accent: oklch(0.92 0.03 255);
-  --sidebar-accent-foreground: oklch(0.3 0.09 262);
+  --background: oklch(0.95 0.024 88.2);
+  --foreground: oklch(0.3 0.06 240);
+  --card: oklch(0.985 0.012 88);
+  --card-foreground: oklch(0.3 0.06 240);
+  --popover: oklch(0.985 0.012 88);
+  --popover-foreground: oklch(0.3 0.06 240);
+  --primary: oklch(0.438 0.086 237.3);
+  --primary-foreground: oklch(0.95 0.024 88.2);
+  --accent: oklch(0.743 0.063 233.9);
+  --accent-foreground: oklch(0.3 0.06 240);
+  --ring: oklch(0.438 0.086 237.3);
+  --tint: oklch(0.92 0.03 234);
+  --secondary: oklch(0.92 0.03 234);
+  --secondary-foreground: oklch(0.3 0.06 240);
+  --muted: oklch(0.925 0.022 88);
+  --muted-foreground: oklch(0.45 0.05 238);
+  --sidebar-accent: oklch(0.92 0.03 234);
+  --sidebar-accent-foreground: oklch(0.3 0.06 240);
 }
 /* Collaboration palette: Olive Leaf #606C38, Black Forest #283618, Cornsilk #FEFAE0 */
 .theme-collaboration {
