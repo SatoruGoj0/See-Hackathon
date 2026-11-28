@@ -403,6 +403,8 @@ export function createConcierge(llm: LlmConfig, http: typeof fetch = fetch) {
     cityPartners: PartnerVenue[];
     tbilisiEvents: TbilisiEventRecord[];
     members: UserRecord[];
+    /** Ideas already shown ("event:<id>" or "partner:<id>"), skipped so a refresh brings new ones. */
+    exclude?: string[];
   }) {
     const intention = input.spaceDetail?.intention ?? input.space.mode;
     const { hooks, districts } = extractContextTerms(input.spaceDetail, input.members);
@@ -444,6 +446,17 @@ export function createConcierge(llm: LlmConfig, http: typeof fetch = fetch) {
     const intentionEvents = input.tbilisiEvents.filter((e) => e.intention === intention);
     for (const ev of intentionEvents.length ? intentionEvents : input.tbilisiEvents) {
       eventMap.set(ev.event_id, ev);
+    }
+
+    // Skip ideas already shown. When every option has been shown, start over from the best ones.
+    const skip = new Set(input.exclude ?? []);
+    if (skip.size) {
+      const freshPartners = [...partnerMap.keys()].filter((id) => !skip.has(`partner:${id}`));
+      const freshEvents = [...eventMap.keys()].filter((id) => !skip.has(`event:${id}`));
+      if (freshPartners.length + freshEvents.length > 0) {
+        for (const id of [...partnerMap.keys()]) if (skip.has(`partner:${id}`)) partnerMap.delete(id);
+        for (const id of [...eventMap.keys()]) if (skip.has(`event:${id}`)) eventMap.delete(id);
+      }
     }
 
     const fallbackSuggestions = buildFallbackSuggestions({

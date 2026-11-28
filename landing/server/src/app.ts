@@ -717,15 +717,19 @@ export function createApp(cfg: AppConfig) {
       db.getUsersByIds(spaceData.memberIds),
     ]);
 
+    const b = (await body(c)) as { post_to_chat?: unknown; exclude?: unknown };
+    const exclude = Array.isArray(b?.exclude)
+      ? b.exclude.filter((k): k is string => typeof k === "string" && k.length <= 120).slice(0, 50)
+      : [];
     const result = await concierge.suggestSpaceMeetups({
       space: spaceData.space,
       spaceDetail,
       cityPartners,
       tbilisiEvents,
       members,
+      exclude,
     });
 
-    const b = (await body(c)) as { post_to_chat?: unknown };
     let postedMessageId: string | null = null;
     if (b?.post_to_chat === true && result.suggestions[0]) {
       const top = result.suggestions[0];
