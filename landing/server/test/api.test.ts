@@ -194,11 +194,11 @@ describe("SEE API", { skip: !DB && "set TEST_DATABASE_URL to run API tests" }, (
     const cbRes = await app.request(`/api/auth/google/callback?code=c&state=${state}`, {
       headers: { cookie: `see_oauth_state=${decodeURIComponent(stateMatch[1])}` },
     });
-    assert.equal(cbRes.status, 200);
+    assert.equal(cbRes.status, 302);
     assert.ok(!(cbRes.headers.get("set-cookie") ?? "").includes("see_session="), "does not start session in external browser");
-    const html = await cbRes.text();
-    const codeMatch = html.match(/com\.getseeapp\.see:\/\/auth\/callback\?code=([0-9a-f]{64})/);
-    assert.ok(codeMatch?.[1], "returns deep-link bridge page with one-time code");
+    const location = cbRes.headers.get("location") ?? "";
+    const codeMatch = location.match(/^com\.getseeapp\.see:\/\/auth\/callback\?code=([0-9a-f]{64})$/);
+    assert.ok(codeMatch?.[1], "redirects to deep link with one-time code");
 
     const webview = visitor();
     const exchange = await webview("/auth/native/exchange", { method: "POST", body: { code: codeMatch[1] } });
