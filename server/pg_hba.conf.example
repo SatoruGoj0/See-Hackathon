@@ -1,0 +1,7 @@
+# Append to /etc/postgresql/<version>/main/pg_hba.conf
+# Allow ONLY the two app servers, over SSL, with password auth.
+# TYPE    DATABASE  USER           ADDRESS              METHOD
+hostssl   see       see_chat       CHAT_VPS_IP/32       scram-sha-256
+hostssl   see       see_matching   MATCHING_VPS_IP/32   scram-sha-256
+# see_owner connects locally (migrations run on the DB server itself)
+local     see       see_owner                           scram-sha-256

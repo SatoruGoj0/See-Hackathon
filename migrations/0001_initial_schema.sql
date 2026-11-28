@@ -1,3 +1,4 @@
+-- pgcrypto is created by server/roles.sql (needs superuser)
 CREATE EXTENSION IF NOT EXISTS "pgcrypto";
 
 -- 1. მომხმარებლები
