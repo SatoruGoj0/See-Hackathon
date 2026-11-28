@@ -69,12 +69,12 @@ const SPACES = [
 ];
 
 function seed(): DB {
-  const m = (id: number, space: string, persona: string | null, kind: string, body: string, min: number) =>
-    ({ id: `m${id}`, space_id: space, user_id: null, persona_id: persona, kind, body, created_at: ago(min) });
-  const p = (id: number, mode: string, persona: string, tag: string, body: string, min: number) =>
-    ({ id: `p${id}`, mode, user_id: null, persona_id: persona, tag, body, created_at: ago(min) });
+  const m = (id: number, space: string, author: string | null, kind: string, body: string, min: number) =>
+    ({ id: `m${id}`, space_id: space, user_id: author, kind, body, created_at: ago(min) });
+  const p = (id: number, mode: string, author: string, tag: string, body: string, min: number) =>
+    ({ id: `p${id}`, mode, user_id: author, tag, body, created_at: ago(min) });
   return {
-    me: { id: ME, email: "test@see.demo", display_name: "Test User", avatar_url: null, bio: null, age: null, is_student: null, university: null, intentions: [], interests: [], city: null, connect_internationally: false, onboarded: false, space_tour_done: false },
+    me: { id: ME, email: "test@see.demo", display_name: "Test User", avatar_url: null, bio: null, birth_date: null, has_password: false, has_google: false, email_verified: true, is_student: null, university: null, intentions: [], interests: [], city: null, connect_internationally: false, onboarded: false, space_tour_done: false },
     members: [],
     exits: [],
     cleared: {},
@@ -104,10 +104,10 @@ function seed(): DB {
     ],
     likes: [],
     comments: [
-      { id: "c1", post_id: "p1", user_id: null, persona_id: P(3), body: "I am in, if it is not raining!", created_at: ago(50) },
-      { id: "c2", post_id: "p2", user_id: null, persona_id: P(1), body: "Codenames is my favourite. Saving a seat.", created_at: ago(240) },
-      { id: "c3", post_id: "p5", user_id: null, persona_id: P(5), body: "Sent you a message in Build Club.", created_at: ago(60) },
-      { id: "c4", post_id: "p7", user_id: null, persona_id: P(4), body: "I can do the design side.", created_at: ago(1200) },
+      { id: "c1", post_id: "p1", user_id: P(3), body: "I am in, if it is not raining!", created_at: ago(50) },
+      { id: "c2", post_id: "p2", user_id: P(1), body: "Codenames is my favourite. Saving a seat.", created_at: ago(240) },
+      { id: "c3", post_id: "p5", user_id: P(5), body: "Sent you a message in Build Club.", created_at: ago(60) },
+      { id: "c4", post_id: "p7", user_id: P(4), body: "I can do the design side.", created_at: ago(1200) },
     ],
     games: [],
     votes: [],
@@ -139,10 +139,10 @@ const byOldest = (a: Row, b: Row) => -byNewest(a, b);
 const olderThan = (r: Row, c: { ts: string; id: string }) => r["created_at"] < c.ts || (r["created_at"] === c.ts && r["id"] < c.id);
 const withCursor = (r: Row): Row => ({ ...r, cursor: makeCursor(r["created_at"], r["id"]) });
 
-function authorsFor(userIds: (string | null)[], personaIds: (string | null)[], db: DB) {
-  const personas = new Set(personaIds.filter(Boolean));
-  const out: Row[] = PERSONAS.filter((x) => personas.has(x.id)).map((x) => ({ ...x, avatar_url: null, is_persona: true }));
-  if (userIds.includes(ME)) out.push({ id: ME, name: db.me["display_name"], initials: null, avatar_url: null, hue: 30, is_persona: false });
+function authorsFor(userIds: (string | null)[], db: DB) {
+  const ids = new Set(userIds.filter(Boolean));
+  const out: Row[] = PERSONAS.filter((x) => ids.has(x.id)).map((x) => ({ ...x, avatar_url: null, is_demo: true }));
+  if (ids.has(ME)) out.push({ id: ME, name: db.me["display_name"], initials: null, avatar_url: null, hue: 30, is_demo: false });
   return out;
 }
 
@@ -163,13 +163,15 @@ export function demoApi(path: string, method: string, body: unknown): unknown {
   if (path === "/auth/logout") { endDemo(); return { ok: true }; }
   if (p === "/me" && method === "GET") return db.me;
   if (p === "/me" && method === "PATCH") {
-    Object.assign(db.me, must(parseProfilePatch(body)));
+    const update = must(parseProfilePatch(body));
+    if (update.onboarded && !update.birth_date && !db.me["birth_date"]) fail(400, "Enter your date of birth");
+    Object.assign(db.me, update);
     if (db.me["onboarded"]) {
       for (const s of SPACES) {
         if (!db.me["intentions"].includes(s.mode) || db.members.includes(s.id) || db.exits.includes(s.id)) continue;
         db.members.push(s.id);
         const intro = (db.me["bio"] as string | null)?.trim();
-        if (intro) db.messages.push({ id: uuid(), space_id: s.id, user_id: ME, persona_id: null, kind: "intro", body: intro, created_at: now() });
+        if (intro) db.messages.push({ id: uuid(), space_id: s.id, user_id: ME, kind: "intro", body: intro, created_at: now() });
       }
     }
     return done({ ok: true });
@@ -184,27 +186,24 @@ export function demoApi(path: string, method: string, body: unknown): unknown {
       const limit = parseLimit(query.get("limit"), PAGE.posts, PAGE.postsMax);
       const before = query.get("before") ? parseCursor(query.get("before")) ?? fail(400, "bad cursor") : null;
       const network = new Set(db.members.flatMap((sid) => SPACES.find((s) => s.id === sid)?.persona_ids ?? []));
-      const inNetwork = (x: Row) => x["user_id"] === ME || network.has(x["persona_id"]);
+      const inNetwork = (x: Row) => x["user_id"] === ME || network.has(x["user_id"]);
       const rows = db.posts
         .filter((x) => x["mode"] === mode && inNetwork(x) === (scope === "in") && (!before || olderThan(x, before)))
         .sort(byNewest);
       const items = rows.slice(0, limit).map((x) => withCursor({
         ...x,
-        likes: db.likes.filter((l) => l.post_id === x["id"]).map((l) => l.user_id),
+        like_count: db.likes.filter((l) => l.post_id === x["id"]).length,
+        liked: db.likes.some((l) => l.post_id === x["id"] && l.user_id === ME),
         comments: db.comments.filter((c) => c["post_id"] === x["id"]).sort(byOldest),
       }));
-      const authors = authorsFor(
-        items.flatMap((x) => [x["user_id"], ...x["comments"].map((c: Row) => c["user_id"])]),
-        items.flatMap((x) => [x["persona_id"], ...x["comments"].map((c: Row) => c["persona_id"])]),
-        db,
-      );
+      const authors = authorsFor(items.flatMap((x) => [x["user_id"], ...x["comments"].map((c: Row) => c["user_id"])]), db);
       return { items, authors, next: rows.length > limit ? items[items.length - 1]!["cursor"] : null };
     }
     if (!id && method === "POST") {
       const post = must(parseNewPost(body));
       if (!db.me["intentions"].includes(post.mode)) fail(403, "Choose this intention in your profile first");
       const nid = uuid();
-      db.posts.push({ id: nid, mode: post.mode, user_id: ME, persona_id: null, tag: post.tag, body: post.body, created_at: now() });
+      db.posts.push({ id: nid, mode: post.mode, user_id: ME, tag: post.tag, body: post.body, created_at: now() });
       return done({ id: nid });
     }
     if (id && method === "DELETE") { db.posts = db.posts.filter((x) => !(x["id"] === id && x["user_id"] === ME)); return done({ ok: true }); }
@@ -215,17 +214,18 @@ export function demoApi(path: string, method: string, body: unknown): unknown {
     }
     if (id && parts[2] === "comments") {
       const { body: text } = must(parseComment(body));
-      db.comments.push({ id: uuid(), post_id: id, user_id: ME, persona_id: null, body: text, created_at: now() });
+      db.comments.push({ id: uuid(), post_id: id, user_id: ME, body: text, created_at: now() });
       return done({ ok: true });
     }
   }
 
   if (parts[0] === "spaces") {
     const id = parts[1];
-    if (!id) return SPACES.filter((s) => db.members.includes(s.id)).map((s) => ({ ...s, member_count: 1 }));
+    if (!id) return SPACES.filter((s) => db.members.includes(s.id)).map(({ persona_ids, ...s }) => ({ ...s, member_count: persona_ids.length + 1 }));
     member(id);
     const space = SPACES.find((s) => s.id === id)!;
-    if (!parts[2]) return { space, memberIds: [ME], authors: authorsFor([ME], space.persona_ids, db) };
+    const { persona_ids, ...spaceInfo } = space;
+    if (!parts[2]) return { space: spaceInfo, memberIds: [...persona_ids, ME], authors: authorsFor([...persona_ids, ME], db) };
     if (parts[2] === "leave" && method === "POST") {
       db.members = db.members.filter((x) => x !== id);
       if (!db.exits.includes(id)) db.exits.push(id);
@@ -255,18 +255,18 @@ export function demoApi(path: string, method: string, body: unknown): unknown {
         hasMore = all.length > limit;
       }
       const items = rows.map(withCursor);
-      return { items, authors: authorsFor(items.map((m) => m["user_id"]), items.map((m) => m["persona_id"]), db), hasMore };
+      return { items, authors: authorsFor(items.map((m) => m["user_id"]), db), hasMore };
     }
     if (parts[2] === "messages") {
       const msg = must(parseMessage(body));
       const nid = uuid();
-      db.messages.push({ id: nid, space_id: id, user_id: ME, persona_id: null, kind: msg.kind, body: msg.body, created_at: now() });
+      db.messages.push({ id: nid, space_id: id, user_id: ME, kind: msg.kind, body: msg.body, created_at: now() });
       return done({ id: nid });
     }
     if (parts[2] === "games" && method === "GET") {
       const items: Row[] = db.games.filter((g) => g["space_id"] === id).sort(byNewest).slice(0, 30)
         .map((g) => ({ ...g, votes: db.votes.filter((v) => v["game_id"] === g["id"]).map((v) => ({ user_id: v["user_id"], choice: v["choice"] })) }));
-      return { items, authors: authorsFor(items.map((g) => g["user_id"]), [], db) };
+      return { items, authors: authorsFor(items.map((g) => g["user_id"]), db) };
     }
     if (parts[2] === "games") {
       const game = must(parseNewGame(body));

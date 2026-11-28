@@ -1,20 +1,43 @@
-# SEE: database, API and web app. nginx on the server handles HTTPS in front of them.
+# SEE: API and web app. nginx on the server handles HTTPS in front of them.
+#
+# The database is the shared SEE database (migrations in ../migrations).
+#   * Database on another server: set DATABASE_URL in .env.
+#   * Database here, in Docker (laptop or a single server): set COMPOSE_PROFILES=db in .env.
+#     Then "db" runs Postgres and "migrate" applies ../migrations on every start.
 services:
   db:
+    profiles: [db]
     image: postgres:17-alpine
     restart: unless-stopped
     environment:
-      POSTGRES_DB: see
-      POSTGRES_USER: see
+      POSTGRES_USER: postgres
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in .env}
+      SEE_OWNER_PASSWORD: ${SEE_OWNER_PASSWORD:?set SEE_OWNER_PASSWORD in .env}
+      SEE_APP_PASSWORD: ${SEE_APP_PASSWORD:?set SEE_APP_PASSWORD in .env}
     volumes:
-      - pgdata:/var/lib/postgresql/data
+      - see_shared_db:/var/lib/postgresql/data
+      - ../server/roles.sql:/repo/server/roles.sql:ro
+      - ./dev/db-init.sh:/docker-entrypoint-initdb.d/10-see-roles.sh:ro
     healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U see -d see"]
+      test: ["CMD-SHELL", "pg_isready -U postgres -d see"]
       interval: 5s
       timeout: 3s
-      retries: 10
-    # No ports: only the API container can reach the database.
+      retries: 20
+    # No ports: only containers on this network reach the database.
+
+  migrate:
+    profiles: [db]
+    image: postgres:17-alpine
+    depends_on:
+      db:
+        condition: service_healthy
+    environment:
+      DATABASE_URL: postgres://see_owner:${SEE_OWNER_PASSWORD}@db:5432/see
+    volumes:
+      - ../migrations:/repo/migrations:ro
+      - ../scripts:/repo/scripts:ro
+    entrypoint: ["bash", "/repo/scripts/migrate.sh"]
+    restart: "no"
 
   api:
     build:
@@ -22,8 +45,9 @@ services:
       dockerfile: server/Dockerfile
     restart: unless-stopped
     depends_on:
-      db:
-        condition: service_healthy
+      migrate:
+        condition: service_completed_successfully
+        required: false
     environment:
       DATABASE_URL: ${DATABASE_URL:-}
       DB_HOST: ${DB_HOST:-db}
@@ -64,4 +88,4 @@ services:
       - "127.0.0.1:3000:3000"
 
 volumes:
-  pgdata:
+  see_shared_db:

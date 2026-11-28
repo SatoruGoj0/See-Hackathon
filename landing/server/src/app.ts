@@ -1,7 +1,7 @@
 import { Hono, type Context } from "hono";
 import { bodyLimit } from "hono/body-limit";
 import { deleteCookie, getCookie, setCookie } from "hono/cookie";
-import { createHash, randomBytes } from "node:crypto";
+import { createHash, randomBytes, randomUUID } from "node:crypto";
 import type pg from "pg";
 import {
   cleanText,
@@ -11,6 +11,10 @@ import {
   normalizeIntentions,
   PAGE,
   parseComment,
+  parseCredentials,
+  isEmailToken,
+  normalizeEmail,
+  parseNewPassword,
   parseCursor,
   parseLimit,
   parseMatchRequest,
@@ -20,7 +24,10 @@ import {
   parseNewMeetup,
   parseNewPost,
   parseProfilePatch,
+  parseRegistration,
   parseVoteChoice,
+  internationalOptIn,
+  cleanText,
   type Result,
 } from "../../shared/validation.ts";
 import { createChatClient, createMatchingClient } from "./clients.ts";
@@ -30,11 +37,13 @@ import { createInternalRoutes } from "./internal.ts";
 
 export type AppConfig = {
   pool: pg.Pool;
-  /** Public URL of the site, e.g. https://see.example.com */
+  /** Public URL of the site, e.g. https://app.getseeapp.com */
   appUrl: string;
   /** Additional browser origins (e.g. Vercel / Lovable) permitted to call this API. */
   allowedOrigins?: string[];
   google?: { clientId: string; clientSecret: string };
+  /** Sends emails (Resend in production). Without it, emails are printed to the log. */
+  mailer?: Mailer;
   sessionDays?: number;
   /** Shared secret for Matching Engine VPS and Chat VPS calling /api/internal/*. */
   internalApiKey?: string | null;
@@ -50,6 +59,11 @@ type C = Context<{ Variables: Vars }>;
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const SESSION_COOKIE = "see_session";
 const STATE_COOKIE = "see_oauth_state";
+/** SQL condition: an accepted, active, not deleted membership row (optionally with a table alias). */
+const activeMember = (a = "") => {
+  const p = a ? `${a}.` : "";
+  return `${p}consent_status = 'accepted' AND ${p}member_status = 'active' AND NOT ${p}is_deleted`;
+};
 
 /** Only a hash of each session token is stored, so a copy of the database can't be used to sign in. */
 export const hashToken = (token: string) => createHash("sha256").update(token).digest("hex");
@@ -69,14 +83,28 @@ export function createApp(cfg: AppConfig) {
     http,
   );
 
+  // Failed sign-ins: 10 per email and 30 per IP in 15 minutes. Sign-ups: 10 per IP per hour.
+  const loginByEmail = new AttemptLimiter(10, 15 * 60_000);
+  const loginByIp = new AttemptLimiter(30, 15 * 60_000);
+  const signupByIp = new AttemptLimiter(10, 60 * 60_000);
+  // Emails: 3 reset links per address and 10 per IP an hour, 3 confirmation resends per user an hour.
+  const resetByEmail = new AttemptLimiter(3, 60 * 60_000);
+  const resetByIp = new AttemptLimiter(10, 60 * 60_000);
+  const verifyResendByUser = new AttemptLimiter(3, 60 * 60_000);
+
   const app = new Hono<{ Variables: Vars }>().basePath("/api");
 
   const bad = (c: C, r: Result<unknown> & { ok: false }) => c.json({ error: r.error }, 400);
   const notFound = (c: C) => c.json({ error: "not found" }, 404);
   const body = (c: C) => c.req.json().catch(() => ({})) as Promise<unknown>;
   const uid = (c: C) => c.get("userId");
+  // nginx sets X-Real-IP; the API only listens on the server itself, so the header can be trusted.
+  const ipOf = (c: C) => c.req.header("x-real-ip") ?? "local";
 
   app.onError((error, c) => {
+    const code = (error as { code?: string }).code;
+    if (code === "23514" && /16 years/.test(error.message)) return c.json({ error: `You need to be at least ${LIMITS.ageMin} to join SEE` }, 400);
+    if (code === "23514") return c.json({ error: "Some of the data isn't allowed" }, 400);
     console.error(error);
     return c.json({ error: "Something went wrong" }, 500);
   });
@@ -222,6 +250,45 @@ export function createApp(cfg: AppConfig) {
     }
   });
 
+  /**
+   * Finds or creates the account for a Google sign-in. Google has proved who owns the email.
+   * If the email was registered with a password but never confirmed, whoever registered it may not
+   * own it: the account is linked to Google, the password is removed and its sessions end.
+   * A confirmed account just gets Google added and keeps its password.
+   */
+  async function googleAccount(sub: string, email: string, name: string, picture: string | null): Promise<string | null> {
+    const bySub = await q<{ id: string }>(
+      `UPDATE users SET avatar_url = $2, updated_at = now() WHERE google_sub = $1 AND NOT is_deleted AND is_active RETURNING id`,
+      [sub, picture],
+    );
+    if (bySub.rows[0]) return bySub.rows[0].id;
+
+    const byEmail = await q<{ id: string; is_demo: boolean; google_sub: string | null; had_password: boolean; verified: boolean }>(
+      `SELECT id, is_demo, google_sub, password_hash IS NOT NULL AS had_password, email_verified_at IS NOT NULL AS verified
+       FROM users WHERE lower(email) = $1 AND NOT is_deleted`,
+      [email],
+    );
+    const existing = byEmail.rows[0];
+    if (existing) {
+      if (existing.is_demo || existing.google_sub) return null;
+      const dropPassword = existing.had_password && !existing.verified;
+      await q(
+        `UPDATE users SET google_sub = $2, avatar_url = COALESCE(avatar_url, $3), email_verified_at = COALESCE(email_verified_at, now()),
+           password_hash = CASE WHEN $4 THEN NULL ELSE password_hash END, updated_at = now()
+         WHERE id = $1`,
+        [existing.id, sub, picture, dropPassword],
+      );
+      if (dropPassword) await q(`UPDATE sessions SET revoked_at = now() WHERE user_id = $1 AND revoked_at IS NULL`, [existing.id]);
+      return existing.id;
+    }
+    const created = await q<{ id: string }>(
+      `INSERT INTO users (email, google_sub, display_name, avatar_url, email_verified_at) VALUES ($1, $2, $3, $4, now())
+       ON CONFLICT DO NOTHING RETURNING id`,
+      [email, sub, name, picture],
+    );
+    return created.rows[0]?.id ?? null;
+  }
+
   app.post("/auth/logout", async (c) => {
     const token = getCookie(c, SESSION_COOKIE);
     if (token) await db.deleteSession(hashToken(token));
@@ -281,6 +348,19 @@ export function createApp(cfg: AppConfig) {
   app.get("/me", async (c) => {
     const me = await db.getUserById(uid(c));
     return me ? c.json(me) : c.json({ error: "unauthorized" }, 401);
+  });
+
+  app.post("/me/verify-email/resend", async (c) => {
+    const me = uid(c);
+    if (verifyResendByUser.blocked(me)) return c.json({ error: "We've sent a few links already. Check your inbox, or try again in an hour." }, 429);
+    const { rows } = await q<{ email: string; verified: boolean }>(
+      `SELECT email, email_verified_at IS NOT NULL AS verified FROM users WHERE id = $1`,
+      [me],
+    );
+    if (!rows[0] || rows[0].verified) return c.json({ ok: true });
+    verifyResendByUser.fail(me);
+    await sendVerification(me, rows[0].email);
+    return c.json({ ok: true });
   });
 
   app.patch("/me", async (c) => {
@@ -352,6 +432,8 @@ export function createApp(cfg: AppConfig) {
   });
 
   // ---------- Spaces ----------
+  const spaceColumns = `g.id, COALESCE(g.name, 'Your Space') AS name, g.goal_type AS mode, g.description, g.is_demo`;
+
   app.get("/spaces", async (c) => {
     return c.json(await db.listUserSpaces(uid(c)));
   });
@@ -363,7 +445,7 @@ export function createApp(cfg: AppConfig) {
     return data ? c.json(data) : notFound(c);
   });
 
-  /** Leave a Space on your own. You are not put back automatically. */
+  /** Leave a Space on your own. The row stays with member_status = 'left', so you're not added back. */
   app.post("/spaces/:id/leave", async (c) => {
     const id = c.req.param("id");
     const left = await db.removeMemberFromSpace(id, uid(c));
@@ -384,7 +466,6 @@ export function createApp(cfg: AppConfig) {
   // ---------- Messenger ----------
   app.get("/spaces/:id/messages", async (c) => {
     const id = c.req.param("id");
-    const me = uid(c);
     const beforeRaw = c.req.query("before");
     const afterRaw = c.req.query("after");
     const before = beforeRaw ? parseCursor(beforeRaw) : null;

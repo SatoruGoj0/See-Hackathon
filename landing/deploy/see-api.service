@@ -6,9 +6,9 @@ Requires=postgresql.service
 
 [Service]
 User=see
-WorkingDirectory=/opt/see/server
+WorkingDirectory=/opt/see/landing/server
 # server/.env holds DATABASE_URL, APP_URL, GOOGLE_CLIENT_ID and GOOGLE_CLIENT_SECRET.
-EnvironmentFile=/opt/see/server/.env
+EnvironmentFile=/opt/see/landing/server/.env
 Environment=NODE_ENV=production HOST=127.0.0.1 PORT=8787
 ExecStart=/usr/bin/node --import tsx src/index.ts
 Restart=always

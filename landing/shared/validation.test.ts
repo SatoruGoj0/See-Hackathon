@@ -2,7 +2,12 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import {
+  ageOn,
   LIMITS,
+  normalizeEmail,
+  parseBirthDate,
+  parseCredentials,
+  parseRegistration,
   makeCursor,
   normalizeInterests,
   parseCursor,
@@ -22,10 +27,14 @@ describe("parseProfilePatch", () => {
     const r = parseProfilePatch({ display_name: "  Pavel  ", bio: "   ", city: "  Tbilisi ", is_admin: true });
     assert.deepEqual(r, { ok: true, value: { display_name: "Pavel", bio: null, city: "Tbilisi" } });
   });
-  it("rejects an age outside the allowed range", () => {
-    assert.equal(parseProfilePatch({ age: LIMITS.ageMin - 1 }).ok, false);
-    assert.equal(parseProfilePatch({ age: 20.5 }).ok, false);
-    assert.equal(parseProfilePatch({ age: LIMITS.ageMin }).ok, true);
+  it("accepts a birth date only for people 16 or older", () => {
+    const today = new Date(Date.UTC(2026, 10, 28));
+    assert.equal(parseBirthDate("2010-11-29", today).ok, false, "one day short of 16");
+    assert.deepEqual(parseBirthDate("2010-11-28", today), { ok: true, value: "2010-11-28" });
+    assert.equal(parseBirthDate("2001-02-30", today).ok, false, "no such date");
+    assert.equal(parseBirthDate("1890-01-01", today).ok, false);
+    assert.equal(parseBirthDate(20, today).ok, false);
+    assert.equal(parseProfilePatch({ birth_date: "2015-01-01" }).ok, false);
   });
   it("requires at least one known intention and drops duplicates", () => {
     assert.equal(parseProfilePatch({ intentions: ["dating"] }).ok, false);
@@ -38,6 +47,27 @@ describe("parseProfilePatch", () => {
   it("is safe on junk input", () => {
     assert.deepEqual(parseProfilePatch(null), { ok: true, value: {} });
     assert.deepEqual(parseProfilePatch("x"), { ok: true, value: {} });
+  });
+});
+
+describe("accounts", () => {
+  it("normalizes emails and rejects junk", () => {
+    assert.equal(normalizeEmail("  Pavel@Example.COM "), "pavel@example.com");
+    assert.equal(normalizeEmail("no-at-sign"), null);
+    assert.equal(normalizeEmail("a@b"), null);
+  });
+  it("requires a long enough password on sign-up", () => {
+    assert.equal(parseRegistration({ email: "a@b.co", password: "short" }).ok, false);
+    assert.deepEqual(parseRegistration({ email: "A@b.co", password: "long enough pw" }), {
+      ok: true, value: { email: "a@b.co", password: "long enough pw", display_name: "a" },
+    });
+  });
+  it("requires both fields to sign in", () => {
+    assert.equal(parseCredentials({ email: "a@b.co" }).ok, false);
+  });
+  it("counts full years", () => {
+    assert.equal(ageOn("2000-03-01", new Date(Date.UTC(2026, 1, 28))), 25);
+    assert.equal(ageOn("2000-03-01", new Date(Date.UTC(2026, 2, 1))), 26);
   });
 });
 

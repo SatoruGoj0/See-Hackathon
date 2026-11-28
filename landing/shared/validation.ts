@@ -21,7 +21,10 @@ export const LIMITS = {
   meetupLocation: 160,
   meetupAddress: 200,
   ageMin: 16,
-  ageMax: 99,
+  ageMax: 120,
+  email: 254,
+  passwordMin: 10,
+  passwordMax: 200,
 } as const;
 
 export const PAGE = { posts: 20, postsMax: 50, messages: 50, messagesMax: 200 } as const;
@@ -67,10 +70,72 @@ export function normalizeIntentions(value: unknown): Mode[] {
   return Array.isArray(value) ? [...new Set(value.filter(isMode))] : [];
 }
 
+// ---------- Accounts ----------
+
+const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+
+/** Lowercased, trimmed email, or null if it doesn't look like an email. */
+export function normalizeEmail(value: unknown): string | null {
+  if (typeof value !== "string") return null;
+  const email = value.trim().toLowerCase();
+  return email.length <= LIMITS.email && EMAIL_RE.test(email) ? email : null;
+}
+
+export function parseCredentials(input: unknown): Result<{ email: string; password: string }> {
+  const b = asInput(input);
+  const email = normalizeEmail(b["email"]);
+  const password = typeof b["password"] === "string" ? b["password"] : "";
+  if (!email) return err("Enter a valid email");
+  if (!password) return err("Enter your password");
+  return ok({ email, password });
+}
+
+export function parseRegistration(input: unknown): Result<{ email: string; password: string; display_name: string }> {
+  const b = asInput(input);
+  const email = normalizeEmail(b["email"]);
+  const password = typeof b["password"] === "string" ? b["password"] : "";
+  if (!email) return err("Enter a valid email");
+  const valid = parseNewPassword(password);
+  if (!valid.ok) return valid;
+  const display_name = cleanText(b["display_name"], LIMITS.displayName) || email.split("@")[0]!.slice(0, LIMITS.displayName);
+  return ok({ email, password, display_name });
+}
+
+export function parseNewPassword(value: unknown): Result<string> {
+  const password = typeof value === "string" ? value : "";
+  if (password.length < LIMITS.passwordMin) return err(`Use at least ${LIMITS.passwordMin} characters for the password`);
+  if (password.length > LIMITS.passwordMax) return err(`Use at most ${LIMITS.passwordMax} characters for the password`);
+  return ok(password);
+}
+
+/** Token from an email link: 64 hex characters. */
+export const isEmailToken = (value: unknown): value is string => typeof value === "string" && /^[0-9a-f]{64}$/.test(value);
+
+/** Full years between a YYYY-MM-DD birth date and `today`. */
+export function ageOn(birthDate: string, today: Date = new Date()): number {
+  const [y, m, d] = birthDate.split("-").map(Number) as [number, number, number];
+  let age = today.getUTCFullYear() - y;
+  const month = today.getUTCMonth() + 1;
+  if (month < m || (month === m && today.getUTCDate() < d)) age--;
+  return age;
+}
+
+/** A real calendar date in YYYY-MM-DD for someone between ageMin and ageMax years old. */
+export function parseBirthDate(value: unknown, today: Date = new Date()): Result<string> {
+  if (typeof value !== "string" || !/^\d{4}-\d{2}-\d{2}$/.test(value)) return err("Enter your date of birth");
+  const [y, m, d] = value.split("-").map(Number) as [number, number, number];
+  const date = new Date(Date.UTC(y, m - 1, d));
+  if (date.getUTCFullYear() !== y || date.getUTCMonth() !== m - 1 || date.getUTCDate() !== d) return err("Enter your date of birth");
+  const age = ageOn(value, today);
+  if (age < LIMITS.ageMin) return err(`You need to be at least ${LIMITS.ageMin} to join SEE`);
+  if (age > LIMITS.ageMax) return err("Enter your date of birth");
+  return ok(value);
+}
+
 export type ProfileUpdate = {
   display_name?: string;
   bio?: string | null;
-  age?: number;
+  birth_date?: string;
   is_student?: boolean;
   university?: string | null;
   interests?: string[];
@@ -87,10 +152,10 @@ export function parseProfilePatch(input: unknown): Result<ProfileUpdate> {
   const u: ProfileUpdate = {};
   if (has(b, "display_name")) u.display_name = cleanText(b["display_name"], LIMITS.displayName) || "SEE member";
   if (has(b, "bio")) u.bio = cleanText(b["bio"], LIMITS.bio) || null;
-  if (has(b, "age")) {
-    const age = Number(b["age"]);
-    if (!Number.isInteger(age) || age < LIMITS.ageMin || age > LIMITS.ageMax) return err(`Age must be between ${LIMITS.ageMin} and ${LIMITS.ageMax}`);
-    u.age = age;
+  if (has(b, "birth_date")) {
+    const birth = parseBirthDate(b["birth_date"]);
+    if (!birth.ok) return birth;
+    u.birth_date = birth.value;
   }
   if (has(b, "is_student")) u.is_student = Boolean(b["is_student"]);
   if (has(b, "university")) u.university = cleanText(b["university"], LIMITS.university) || null;

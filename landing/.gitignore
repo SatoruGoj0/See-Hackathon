@@ -1,0 +1,26 @@
+# Dependencies and build output
+node_modules
+dist
+.output
+.nitro
+.tanstack/**
+*.local
+
+# Logs
+*.log
+
+# Passwords and keys
+.env
+server/.env
+!.env.example
+
+# Editors and OS
+.vscode/*
+!.vscode/extensions.json
+.idea
+.DS_Store
+*.sw?
+
+# Database certificates (environment-specific)
+certs/*.crt
+certs/*.key
