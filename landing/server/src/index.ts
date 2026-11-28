@@ -2,6 +2,8 @@ import { serve } from "@hono/node-server";
 import { createApp } from "./app.ts";
 import { createPool, loadConfig, loadEnvFiles } from "./config.ts";
 import { logMailer, resendMailer } from "./email.ts";
+import { createDb } from "./db.ts";
+import { createNotificationJobs } from "./notifications.ts";
 import { migrate } from "./migrate.ts";
 
 // Load .env from server/ or project root when running directly outside Docker.
@@ -40,12 +42,19 @@ const app = createApp({
 });
 
 const server = serve({ fetch: app.fetch, port: config.port, hostname: config.host });
+
+// Notification emails (new Space, daily digest of unread messages). NOTIFICATION_EMAILS=false turns them off.
+const stopNotifications =
+  process.env["NOTIFICATION_EMAILS"] === "false"
+    ? () => {}
+    : createNotificationJobs({ db: createDb(pool), mailer, appUrl: config.appUrl }).start();
 console.log(
   `SEE API listening on ${config.host}:${config.port} (db=${config.db.connectionString ? "url" : `${config.db.host}:${config.db.port}/${config.db.database}`}, matching=${config.matching.url ?? "local-fallback"}, chat=${config.chat.url ?? "local-db"})`,
 );
 
 for (const sig of ["SIGINT", "SIGTERM"] as const) {
   process.on(sig, () => {
+    stopNotifications();
     server.close();
     void pool.end().finally(() => process.exit(0));
   });

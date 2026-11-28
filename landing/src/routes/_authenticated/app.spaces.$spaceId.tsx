@@ -1,6 +1,6 @@
 import { createFileRoute, Link, useNavigate } from "@tanstack/react-router";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { useLayoutEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { toast } from "sonner";
 import { CalendarCheck, CalendarPlus, ChevronLeft, Eye, MoreHorizontal, PanelRight, Send, Shuffle, Sparkle } from "lucide-react";
 import {
@@ -17,6 +17,7 @@ import { SpaceTour } from "@/components/see/SpaceTour";
 import { api } from "@/lib/api";
 import { gamesQuery, GUIDE_AUTHOR, MODE_LABEL, resolveAuthor, spaceMeetupsQuery, spaceQuery, timeAgo, type Author, type Authors, type Game, type Meetup, type Mode, type Space } from "@/lib/see";
 import { useSpaceMessages } from "@/lib/use-space-messages";
+import { usePreferences } from "@/lib/preferences";
 import { LIMITS } from "../../../shared/validation";
 import { daySeed, ENCOURAGEMENT, pick, TOPICS, WOULD_YOU_RATHER } from "@/lib/seeguide";
 import { cn } from "@/lib/utils";
@@ -248,6 +249,22 @@ function Chat({ spaceId, onPlanMeetup, onOpenMeetups }: { spaceId: string; onPla
     void chat.fetchNextPage();
   };
 
+  const prefs = usePreferences();
+  // The message box grows with its text, up to max-h-40, then scrolls.
+  const composer = useRef<HTMLTextAreaElement>(null);
+  useLayoutEffect(() => {
+    const el = composer.current;
+    if (!el) return;
+    el.style.height = "auto";
+    el.style.height = `${el.scrollHeight}px`;
+  }, [text]);
+  // Opening the chat marks it read on the server; refresh the unread badges.
+  const qcChat = useQueryClient();
+  const loaded = chat.isSuccess;
+  useEffect(() => {
+    if (loaded) void qcChat.invalidateQueries({ queryKey: ["notifications"] });
+  }, [loaded, spaceId, qcChat]);
+
   const send = useMutation({
     mutationFn: (body: string) => api(`/spaces/${spaceId}/messages`, { method: "POST", body: { body } }),
     onSuccess: () => { setText(""); nearBottom.current = true; void chat.poll(); },
@@ -327,13 +344,21 @@ function Chat({ spaceId, onPlanMeetup, onOpenMeetups }: { spaceId: string; onPla
           );
         })}
       </div>
-      <form onSubmit={(e) => { e.preventDefault(); if (text.trim() && !send.isPending) send.mutate(text.trim()); }} className="flex shrink-0 items-center gap-2 border-t border-border p-2.5">
+      <form onSubmit={(e) => { e.preventDefault(); if (text.trim() && !send.isPending) send.mutate(text.trim()); }} className="flex shrink-0 items-end gap-2 border-t border-border p-2.5">
         <button type="button" onClick={onPlanMeetup} aria-label="Plan a meetup" title="Plan a meetup"
           className="inline-flex h-11 w-11 shrink-0 items-center justify-center rounded-full text-muted-foreground hover:bg-muted hover:text-foreground">
           <CalendarPlus className="h-5 w-5" strokeWidth={1.5} />
         </button>
-        <input value={text} onChange={(e) => setText(e.target.value)} maxLength={LIMITS.message} placeholder="Message" aria-label="Message your Space" enterKeyHint="send"
-          className="h-11 min-w-0 flex-1 rounded-full border border-input bg-background px-4 text-[16px] outline-hidden focus:border-accent sm:text-sm" />
+        <textarea ref={composer} value={text} onChange={(e) => setText(e.target.value)} maxLength={LIMITS.message} placeholder="Message" aria-label="Message your Space"
+          rows={1} enterKeyHint={prefs.enterToSend ? "send" : "enter"}
+          onKeyDown={(e) => {
+            if (e.key !== "Enter" || e.nativeEvent.isComposing) return;
+            const sendKey = prefs.enterToSend ? !e.shiftKey : e.ctrlKey || e.metaKey;
+            if (!sendKey) return;
+            e.preventDefault();
+            e.currentTarget.form?.requestSubmit();
+          }}
+          className="max-h-40 min-h-11 min-w-0 flex-1 resize-none rounded-3xl border border-input bg-background px-4 py-2.5 text-[16px] leading-6 outline-hidden focus:border-accent sm:text-sm" />
         <button disabled={!text.trim() || send.isPending} aria-label="Send" className="inline-flex h-11 w-11 shrink-0 items-center justify-center rounded-full bg-primary text-primary-foreground disabled:opacity-40">
           <Send className="h-5 w-5" strokeWidth={1.5} />
         </button>

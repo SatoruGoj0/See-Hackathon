@@ -62,6 +62,7 @@ export type CreateSpaceInput = {
 export type Queryable = Pick<pg.Pool, "query">;
 
 export type EmailTokenPurpose = "verify_email" | "reset_password";
+export type NotificationSetting = "notify_messages" | "notify_meetups" | "notify_spaces" | "email_new_space" | "email_digest";
 
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
@@ -183,13 +184,123 @@ export function createDb(pool: pg.Pool) {
 
   /** Sign-in details for the profile screen; never sent to other services. */
   async function getAccountInfo(userId: string) {
-    const { rows } = await q<{ birth_date: string | null; has_password: boolean; has_google: boolean; email_verified: boolean }>(
+    const { rows } = await q<{
+      birth_date: string | null; has_password: boolean; has_google: boolean; email_verified: boolean;
+      notify_messages: boolean; notify_meetups: boolean; notify_spaces: boolean; email_new_space: boolean; email_digest: boolean;
+    }>(
       `SELECT to_char(birth_date, 'YYYY-MM-DD') AS birth_date, password_hash IS NOT NULL AS has_password,
-              google_sub IS NOT NULL AS has_google, email_verified_at IS NOT NULL AS email_verified
+              google_sub IS NOT NULL AS has_google, email_verified_at IS NOT NULL AS email_verified,
+              notify_messages, notify_meetups, notify_spaces, email_new_space, email_digest
        FROM users WHERE id = $1`,
       [userId],
     );
     return rows[0] ?? null;
+  }
+
+  /** Notification choices. Column names come from parseNotificationSettings' fixed list. */
+  async function updateNotificationSettings(userId: string, patch: Partial<Record<NotificationSetting, boolean>>) {
+    const entries = Object.entries(patch);
+    if (!entries.length) return;
+    const sets = entries.map(([col], i) => `${col} = $${i + 2}`);
+    await q(`UPDATE users SET ${sets.join(", ")} WHERE id = $1`, [userId, ...entries.map(([, v]) => v)]);
+  }
+
+  /** New password chosen in settings. Other sessions end; the current one stays. */
+  async function changePassword(userId: string, passwordHash: string, keepSessionHash: string) {
+    await withTx(async (client) => {
+      await q(`UPDATE users SET password_hash = $2 WHERE id = $1`, [userId, passwordHash], client);
+      await q(`DELETE FROM sessions WHERE user_id = $1 AND token <> $2`, [userId, keepSessionHash], client);
+    });
+  }
+
+  async function getPasswordHash(userId: string) {
+    const { rows } = await q<{ password_hash: string | null }>(`SELECT password_hash FROM users WHERE id = $1`, [userId]);
+    return rows[0]?.password_hash ?? null;
+  }
+
+  async function signOutOtherSessions(userId: string, keepSessionHash: string) {
+    const res = await q(`DELETE FROM sessions WHERE user_id = $1 AND token <> $2`, [userId, keepSessionHash]);
+    return res.rowCount ?? 0;
+  }
+
+  // ---------- Unread messages ----------
+  async function markSpaceRead(spaceId: string, userId: string) {
+    await q(`UPDATE space_members SET last_read_at = now() WHERE space_id = $1 AND user_id = $2`, [spaceId, userId]);
+  }
+
+  /**
+   * For each of the member's Spaces: how many messages others wrote since they last read it,
+   * and the latest one (for a notification). Messages before "clear chat" don't count.
+   */
+  async function getUnreadSummary(userId: string) {
+    const { rows } = await q<{
+      space_id: string; name: string; mode: Mode; kind: "group" | "meetup"; unread: number;
+      last_id: string | null; last_kind: string | null; last_body: string | null; last_author: string | null; last_at: string | null;
+    }>(
+      `SELECT s.id AS space_id, s.name, s.mode, s.kind,
+              (SELECT count(*)::int FROM messages x
+               WHERE x.space_id = s.id AND x.user_id IS DISTINCT FROM $1
+                 AND x.created_at > GREATEST(m.last_read_at, COALESCE(m.cleared_at, '-infinity'))) AS unread,
+              last.id AS last_id, last.kind AS last_kind, left(last.body, 140) AS last_body,
+              u.display_name AS last_author, last.created_at AS last_at
+       FROM space_members m
+       JOIN spaces s ON s.id = m.space_id AND COALESCE(s.status, 'active') = 'active'
+       LEFT JOIN LATERAL (
+         SELECT x.id, x.kind, x.body, x.user_id, x.created_at FROM messages x
+         WHERE x.space_id = s.id AND x.user_id IS DISTINCT FROM $1
+           AND x.created_at > GREATEST(m.last_read_at, COALESCE(m.cleared_at, '-infinity'))
+         ORDER BY x.created_at DESC, x.id DESC LIMIT 1
+       ) last ON true
+       LEFT JOIN users u ON u.id = last.user_id
+       WHERE m.user_id = $1
+       ORDER BY s.created_at`,
+      [userId],
+    );
+    return rows;
+  }
+
+  // ---------- Notification emails ----------
+  /** Claims "you're in a new Space" emails to send (group Spaces joined in the last 3 days). */
+  async function claimNewSpaceEmails(limit = 100) {
+    const { rows } = await q<{ user_id: string; email: string; space_id: string; space_name: string }>(
+      `UPDATE space_members m SET joined_email_sent_at = now()
+       FROM spaces s, users u
+       WHERE s.id = m.space_id AND u.id = m.user_id
+         AND (m.space_id, m.user_id) IN (
+           SELECT m2.space_id, m2.user_id FROM space_members m2
+           JOIN spaces s2 ON s2.id = m2.space_id
+           JOIN users u2 ON u2.id = m2.user_id
+           WHERE m2.joined_email_sent_at IS NULL AND m2.joined_at > now() - interval '3 days'
+             AND s2.kind = 'group' AND NOT s2.is_demo
+             AND u2.email_new_space AND u2.email IS NOT NULL AND u2.email_verified_at IS NOT NULL
+           LIMIT $1 FOR UPDATE OF m2 SKIP LOCKED)
+       RETURNING m.user_id, u.email, m.space_id, s.name AS space_name`,
+      [limit],
+    );
+    return rows;
+  }
+
+  /**
+   * Claims daily digests: people with messages unread for over 2 hours, at most one email a day.
+   * Claiming sets last_digest_at first, so two API instances never send the same digest.
+   */
+  async function claimDigests(limit = 100) {
+    const { rows } = await q<{ id: string; email: string }>(
+      `UPDATE users u SET last_digest_at = now()
+       WHERE u.id IN (
+         SELECT u2.id FROM users u2
+         WHERE u2.email_digest AND u2.email IS NOT NULL AND u2.email_verified_at IS NOT NULL
+           AND (u2.last_digest_at IS NULL OR u2.last_digest_at < now() - interval '20 hours')
+           AND EXISTS (
+             SELECT 1 FROM space_members m JOIN messages x ON x.space_id = m.space_id
+             WHERE m.user_id = u2.id AND x.user_id IS DISTINCT FROM u2.id
+               AND x.created_at > GREATEST(m.last_read_at, COALESCE(m.cleared_at, '-infinity'), COALESCE(u2.last_digest_at, '-infinity'))
+               AND x.created_at < now() - interval '2 hours')
+         LIMIT $1 FOR UPDATE SKIP LOCKED)
+       RETURNING u.id, u.email`,
+      [limit],
+    );
+    return rows;
   }
 
   async function markEmailVerified(userId: string) {
@@ -1231,6 +1342,14 @@ export function createDb(pool: pg.Pool) {
     findUserByEmail,
     getAccountInfo,
     markEmailVerified,
+    updateNotificationSettings,
+    changePassword,
+    getPasswordHash,
+    signOutOtherSessions,
+    markSpaceRead,
+    getUnreadSummary,
+    claimNewSpaceEmails,
+    claimDigests,
     resetPassword,
     issueEmailToken,
     useEmailToken,
