@@ -28,6 +28,12 @@
   can create Spaces or add members later through `/api/internal`. A member's intro is posted when
   they're added. There are no demo Spaces.
 
+## Profile photos
+- The app crops and resizes the photo to a 512×512 JPEG (`src/lib/avatar.ts`) and uploads the bytes
+  to `POST /api/me/avatar`. The server accepts only JPEG, strips EXIF/XMP/comments
+  (`server/src/avatars.ts`), stores it in the `avatars` table and sets `users.avatar_url` to
+  `/api/avatars/<id>?v=<version>`. Google sign-in never replaces an uploaded photo.
+
 ## Rules for user input
 - Length limits and request checks are in `shared/validation.ts`, used by the server, the test
   account and the forms. Change a rule there rather than in a component or a route.

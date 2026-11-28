@@ -314,7 +314,7 @@ const withCursor = (r: Row): Row => ({ ...r, cursor: makeCursor(r["created_at"],
 function authorsFor(userIds: (string | null)[], db: DB) {
   const ids = new Set(userIds.filter(Boolean));
   const out: Row[] = PERSONAS.filter((x) => ids.has(x.id)).map((x) => ({ ...x, avatar_url: null, is_persona: true }));
-  if (ids.has(ME)) out.push({ id: ME, name: db.me["display_name"], initials: null, avatar_url: null, hue: 30, is_persona: false });
+  if (ids.has(ME)) out.push({ id: ME, name: db.me["display_name"], initials: null, avatar_url: db.me["avatar_url"] ?? null, hue: 30, is_persona: false });
   return out;
 }
 
@@ -334,6 +334,13 @@ export function demoApi(path: string, method: string, body: unknown): unknown {
 
   if (path === "/auth/logout") { endDemo(); return { ok: true }; }
   if (p === "/me" && method === "GET") return db.me;
+  if (p === "/me/avatar" && method === "POST") {
+    const dataUrl = (body as { data_url?: unknown } | undefined)?.data_url;
+    if (typeof dataUrl !== "string" || !dataUrl.startsWith("data:image/jpeg;base64,")) fail(400, "This photo can't be used. Try another one.");
+    db.me["avatar_url"] = dataUrl;
+    return done({ avatar_url: dataUrl });
+  }
+  if (p === "/me/avatar" && method === "DELETE") { db.me["avatar_url"] = null; return done({ ok: true }); }
   if (p === "/me" && method === "PATCH") {
     const update = must(parseProfilePatch(body));
     if (update.onboarded && !update.birth_date && !db.me["birth_date"]) fail(400, "Enter your date of birth");
