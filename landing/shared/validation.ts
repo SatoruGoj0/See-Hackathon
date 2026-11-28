@@ -29,6 +29,9 @@ export const LIMITS = {
   email: 254,
   passwordMin: 10,
   passwordMax: 200,
+  /** Uploaded profile photo: the app sends a 512×512 JPEG, the server accepts up to this size. */
+  avatarBytes: 512 * 1024,
+  avatarSide: 2048,
 } as const;
 
 export const PAGE = { posts: 20, postsMax: 50, messages: 50, messagesMax: 200 } as const;

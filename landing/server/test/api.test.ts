@@ -233,7 +233,12 @@ describe("SEE API", { skip: !DB && "set TEST_DATABASE_URL to run API tests" }, (
       const r = await call("/me", { method: "PATCH", body: { birth_date: ADULT, onboarded: true, ...profile } });
       assert.equal(r.status, 200);
     }
-    return { id, call };
+    /** Sends raw bytes, for the photo upload. */
+    const upload = async (path: string, type: string, data: Uint8Array) => {
+      const res = await app.request(`/api${path}`, { method: "POST", headers: { cookie: `see_session=${token}`, "content-type": type }, body: data });
+      return { status: res.status, json: (await res.json()) as any };
+    };
+    return { id, call, upload, token };
   }
 
   /** A Space as the Matching Engine creates it through /api/internal. */
@@ -384,6 +389,40 @@ describe("SEE API", { skip: !DB && "set TEST_DATABASE_URL to run API tests" }, (
 
     const replay = await visitor()("/auth/native/exchange", { method: "POST", body: { code: codeMatch[1] } });
     assert.equal(replay.status, 400, "exchange code is single-use");
+  });
+
+  it("uploads, serves, replaces and removes a profile photo without its metadata", async () => {
+    const photo = Buffer.from("/9j/4AAQSkZJRgABAQAAAQABAAD/4QA+RXhpZgAATU0AKgAAAAgAAgEPAAIAAAAHAAAAJgEQAAIAAAAIAAAALgAAAABTcHlDYW0AAE1vZGVsIFgA//4AEHNlY3JldCBjb21tZW50/9sAQwAGBAUGBQQGBgUGBwcGCAoQCgoJCQoUDg8MEBcUGBgXFBYWGh0lHxobIxwWFiAsICMmJykqKRkfLTAtKDAlKCko/9sAQwEHBwcKCAoTCgoTKBoWGigoKCgoKCgoKCgoKCgoKCgoKCgoKCgoKCgoKCgoKCgoKCgoKCgoKCgoKCgoKCgoKCgo/8AAEQgACAAIAwEiAAIRAQMRAf/EAB8AAAEFAQEBAQEBAAAAAAAAAAABAgMEBQYHCAkKC//EALUQAAIBAwMCBAMFBQQEAAABfQECAwAEEQUSITFBBhNRYQcicRQygZGhCCNCscEVUtHwJDNicoIJChYXGBkaJSYnKCkqNDU2Nzg5OkNERUZHSElKU1RVVldYWVpjZGVmZ2hpanN0dXZ3eHl6g4SFhoeIiYqSk5SVlpeYmZqio6Slpqeoqaqys7S1tre4ubrCw8TFxsfIycrS09TV1tfY2drh4uPk5ebn6Onq8fLz9PX29/j5+v/EAB8BAAMBAQEBAQEBAQEAAAAAAAABAgMEBQYHCAkKC//EALURAAIBAgQEAwQHBQQEAAECdwABAgMRBAUhMQYSQVEHYXETIjKBCBRCkaGxwQkjM1LwFWJy0QoWJDThJfEXGBkaJicoKSo1Njc4OTpDREVGR0hJSlNUVVZXWFlaY2RlZmdoaWpzdHV2d3h5eoKDhIWGh4iJipKTlJWWl5iZmqKjpKWmp6ipqrKztLW2t7i5usLDxMXGx8jJytLT1NXW19jZ2uLj5OXm5+jp6vLz9PX29/j5+v/aAAwDAQACEQMRAD8AzqKKK9E/PD//2Q==", "base64");
+    const a = await user("Photographer", { intentions: ["friendship"] });
+    const b = await user("Viewer", { intentions: ["friendship"] });
+
+    assert.equal((await a.upload("/me/avatar", "image/png", photo)).status, 415);
+    assert.equal((await a.upload("/me/avatar", "image/jpeg", Buffer.from("not a jpeg"))).status, 400);
+    assert.equal((await a.upload("/me/avatar", "image/jpeg", new Uint8Array(600 * 1024))).status, 413);
+
+    const first = await a.upload("/me/avatar", "image/jpeg", photo);
+    assert.equal(first.status, 200);
+    assert.match(first.json.avatar_url, new RegExp(`^/api/avatars/${a.id}\\?v=\\d+$`));
+    assert.equal((await a.call("/me")).json.avatar_url, first.json.avatar_url);
+
+    const served = await app.request(first.json.avatar_url, { headers: { cookie: `see_session=${b.token}` } });
+    assert.equal(served.status, 200);
+    assert.equal(served.headers.get("content-type"), "image/jpeg");
+    assert.equal(served.headers.get("x-content-type-options"), "nosniff");
+    assert.ok(!Buffer.from(await served.arrayBuffer()).toString("latin1").includes("SpyCam"), "EXIF removed");
+    assert.equal((await app.request(first.json.avatar_url)).status, 401, "only for signed-in members");
+
+    // Google sign-in doesn't replace an uploaded photo.
+    await db.upsertGoogleUser({ googleSub: `sub-${a.id}`, email: "photographer@example.com", picture: "https://lh3.googleusercontent.com/new" });
+    assert.equal((await a.call("/me")).json.avatar_url, first.json.avatar_url);
+
+    await new Promise((r) => setTimeout(r, 5));
+    const second = await a.upload("/me/avatar", "image/jpeg", photo);
+    assert.notEqual(second.json.avatar_url, first.json.avatar_url, "a new version gets a new URL");
+
+    assert.equal((await a.call("/me/avatar", { method: "DELETE" })).status, 200);
+    assert.equal((await a.call("/me")).json.avatar_url, null);
+    assert.equal((await app.request(`/api/avatars/${a.id}`, { headers: { cookie: `see_session=${b.token}` } })).status, 404);
   });
 
   it("keeps feeds separate: no reading, posting or liking in a mode you didn't choose", async () => {

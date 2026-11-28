@@ -123,7 +123,8 @@ export function createDb(pool: pg.Pool) {
     const displayName = cleanText(input.name, LIMITS.displayName) || email.split("@")[0] || "SEE member";
     return withTx(async (client) => {
       const bySub = await q<{ id: string; onboarded: boolean }>(
-        `UPDATE users SET avatar_url = COALESCE($2, avatar_url), last_active_at = now() WHERE google_sub = $1 RETURNING id, onboarded`,
+        `UPDATE users SET avatar_url = CASE WHEN EXISTS (SELECT 1 FROM avatars a WHERE a.user_id = users.id) THEN avatar_url ELSE COALESCE($2, avatar_url) END,
+           last_active_at = now() WHERE google_sub = $1 RETURNING id, onboarded`,
         [input.googleSub, input.picture ?? null],
         client,
       );
@@ -205,6 +206,35 @@ export function createDb(pool: pg.Pool) {
       );
       await q(`DELETE FROM sessions WHERE user_id = $1`, [userId], client);
     });
+  }
+
+  // ---------- Profile photos ----------
+  /** Saves an uploaded photo and points avatar_url at it; the version in the URL busts caches. */
+  async function setAvatar(userId: string, image: Uint8Array): Promise<string> {
+    return withTx(async (client) => {
+      const { rows } = await q<{ updated_at: string }>(
+        `INSERT INTO avatars (user_id, image) VALUES ($1, $2)
+         ON CONFLICT (user_id) DO UPDATE SET image = EXCLUDED.image, updated_at = now()
+         RETURNING floor(extract(epoch FROM updated_at) * 1000)::text AS updated_at`,
+        [userId, Buffer.from(image)],
+        client,
+      );
+      const url = `/api/avatars/${userId}?v=${rows[0]!.updated_at}`;
+      await q(`UPDATE users SET avatar_url = $2 WHERE id = $1`, [userId, url], client);
+      return url;
+    });
+  }
+
+  async function removeAvatar(userId: string) {
+    await withTx(async (client) => {
+      await q(`DELETE FROM avatars WHERE user_id = $1`, [userId], client);
+      await q(`UPDATE users SET avatar_url = NULL WHERE id = $1`, [userId], client);
+    });
+  }
+
+  async function getAvatar(userId: string) {
+    const { rows } = await q<{ image: Buffer }>(`SELECT image FROM avatars WHERE user_id = $1`, [userId]);
+    return rows[0]?.image ?? null;
   }
 
   // ---------- Email links ----------
@@ -1204,6 +1234,9 @@ export function createDb(pool: pg.Pool) {
     resetPassword,
     issueEmailToken,
     useEmailToken,
+    setAvatar,
+    removeAvatar,
+    getAvatar,
     isConfirmedByLink,
     createSession,
     getSessionUserId,
