@@ -3,7 +3,6 @@ import pg from "pg";
 import { createApp } from "./app.ts";
 import { loadKeyRing } from "./crypto.ts";
 import { logMailer, resendMailer } from "./email.ts";
-import { seedDemo } from "./seed.ts";
 
 const env = (k: string, fallback?: string) => {
   const v = process.env[k] ?? fallback;
@@ -26,8 +25,6 @@ const pool = new pg.Pool({
 pool.on("error", (error) => console.error("Postgres pool error", error.message));
 
 const keys = loadKeyRing(env("ENCRYPTION_KEYS"), Number(env("ENCRYPTION_KEY_ID", "1")));
-
-if (process.env["SEED_DEMO"] !== "false") await seedDemo(pool, keys);
 
 const google = process.env["GOOGLE_CLIENT_ID"] && process.env["GOOGLE_CLIENT_SECRET"]
   ? { clientId: process.env["GOOGLE_CLIENT_ID"], clientSecret: process.env["GOOGLE_CLIENT_SECRET"] }

@@ -11,11 +11,9 @@ import pg from "pg";
 import { createApp, hashToken } from "../src/app.ts";
 import { loadKeyRing } from "../src/crypto.ts";
 import type { Email } from "../src/email.ts";
-import { seedDemo } from "../src/seed.ts";
 
 const DB = process.env["TEST_DATABASE_URL"];
 const APP_URL = "http://localhost:8080";
-const S_FRIEND = "20000000-0000-0000-0000-000000000001";
 const MIGRATIONS = new URL("../../../migrations/", import.meta.url);
 const keys = loadKeyRing(`1:${randomBytes(32).toString("base64")}`, 1);
 
@@ -44,7 +42,6 @@ describe("SEE API", { skip: !DB && "set TEST_DATABASE_URL to run API tests" }, (
     }
     // The API runs as see_app, exactly like in production.
     pool = new pg.Pool({ connectionString: DB, options: `-c search_path=${schema} -c role=see_app` });
-    await seedDemo(pool, keys);
     const fakeGoogle = (async (url: string | URL) =>
       String(url).includes("/token")
         ? Response.json({ access_token: "t" })
@@ -58,6 +55,20 @@ describe("SEE API", { skip: !DB && "set TEST_DATABASE_URL to run API tests" }, (
     await admin?.query(`DROP SCHEMA ${schema} CASCADE`);
     await admin?.end();
   });
+
+  /** A Space as the matching service creates it: a group, its chat room and accepted members. */
+  async function space(mode: "friendship" | "collaboration", members: string[]) {
+    const id = randomUUID();
+    await admin.query(`INSERT INTO match_groups (id, goal_type, name, status) VALUES ($1, $2, 'Test Space', 'active')`, [id, mode]);
+    await admin.query(`INSERT INTO chat_rooms (group_id) VALUES ($1)`, [id]);
+    for (const m of members) {
+      await admin.query(
+        `INSERT INTO group_members (group_id, user_id, consent_status, consented_at, member_status) VALUES ($1, $2, 'accepted', now(), 'active')`,
+        [id, m],
+      );
+    }
+    return id;
+  }
 
   const cookieOf = (res: Response) => /see_session=([^;]+)/.exec(res.headers.get("set-cookie") ?? "")?.[1];
 
@@ -118,10 +129,8 @@ describe("SEE API", { skip: !DB && "set TEST_DATABASE_URL to run API tests" }, (
     assert.equal(locked.status, 429);
   });
 
-  it("rejects short passwords and sign-ups for demo members", async () => {
+  it("rejects short passwords", async () => {
     assert.equal((await request("/auth/register", { method: "POST", body: { email: "short@example.com", password: "short" } })).status, 400);
-    assert.equal((await request("/auth/register", { method: "POST", body: { email: "nino@demo.getseeapp.invalid", password: "long enough password" } })).status, 409);
-    assert.equal((await request("/auth/login", { method: "POST", body: { email: "nino@demo.getseeapp.invalid", password: "long enough password" } })).status, 401);
   });
 
   it("signs out by revoking the session", async () => {
@@ -217,16 +226,22 @@ describe("SEE API", { skip: !DB && "set TEST_DATABASE_URL to run API tests" }, (
     assert.equal((await a.call("/me")).json.birth_date, "2000-01-01");
   });
 
-  it("encrypts the intro at rest and posts it in each new Space", async () => {
+  it("encrypts the intro at rest and posts it once in each Space the matching service adds", async () => {
     const a = await user({ intentions: ["friendship", "collaboration"], bio: "I like long walks", interests: ["Hiking", "Chess"] });
     const me = (await a.call("/me")).json;
     assert.equal(me.bio, "I like long walks");
     assert.deepEqual(me.interests, ["Chess", "Hiking"]);
     const { rows } = await admin.query(`SELECT bio_encrypted FROM users WHERE id = $1`, [a.id]);
     assert.ok(!rows[0].bio_encrypted.toString("latin1").includes("long walks"), "bio is encrypted in the database");
-    for (const space of (await a.call("/spaces")).json) {
-      const chat = (await a.call(`/spaces/${space.id}/messages`)).json;
-      assert.ok(chat.items.some((m: any) => m.user_id === a.id && m.kind === "intro" && m.body === "I like long walks"));
+    assert.deepEqual((await a.call("/spaces")).json, [], "no Space until matching adds one");
+    const s1 = await space("friendship", [a.id]);
+    const s2 = await space("collaboration", [a.id]);
+    await a.call("/spaces");
+    await a.call("/spaces");
+    for (const id of [s1, s2]) {
+      const intros = (await a.call(`/spaces/${id}/messages`)).json.items.filter((m: any) => m.kind === "intro");
+      assert.equal(intros.length, 1);
+      assert.equal(intros[0].body, "I like long walks");
     }
   });
 
@@ -255,6 +270,11 @@ describe("SEE API", { skip: !DB && "set TEST_DATABASE_URL to run API tests" }, (
 
   it("splits In and Out network and paginates without gaps", async () => {
     const reader = await user({ intentions: ["friendship"] });
+    const mate = await user({ intentions: ["friendship"] });
+    const stranger = await user({ intentions: ["friendship"] });
+    await space("friendship", [reader.id, mate.id]);
+    await mate.call("/posts", { method: "POST", body: { mode: "friendship", body: "from my Space" } });
+    for (let i = 0; i < 3; i++) await stranger.call("/posts", { method: "POST", body: { mode: "friendship", body: `stranger ${i}` } });
     const ids = new Set<string>();
     let next: string | null = null;
     do {
@@ -265,11 +285,13 @@ describe("SEE API", { skip: !DB && "set TEST_DATABASE_URL to run API tests" }, (
     const inNet: any = (await reader.call("/posts?mode=friendship&scope=in&limit=50")).json;
     assert.ok(inNet.items.length > 0);
     for (const p of inNet.items) assert.ok(!ids.has(p.id), "a post is either In or Out, never both");
-    assert.ok(ids.size >= 2, "posts by sample members outside the reader's Space");
+    assert.ok(inNet.items.some((p: any) => p.user_id === mate.id));
+    assert.ok(ids.size >= 3, "the stranger's posts are Out network");
   });
 
   it("encrypts chat messages and pages through them", async () => {
     const a = await user({ intentions: ["friendship"] });
+    const S_FRIEND = await space("friendship", [a.id]);
     for (let i = 0; i < 55; i++) await a.call(`/spaces/${S_FRIEND}/messages`, { method: "POST", body: { body: `note ${i}` } });
     const newest = (await a.call(`/spaces/${S_FRIEND}/messages`)).json;
     assert.equal(newest.items.length, 50);
@@ -280,9 +302,10 @@ describe("SEE API", { skip: !DB && "set TEST_DATABASE_URL to run API tests" }, (
     assert.ok(!rows[0].body_encrypted.toString("latin1").includes("note"), "message body is encrypted in the database");
   });
 
-  it("clears the chat for one member and lets a member leave for good", async () => {
+  it("clears the chat for one member and lets a member leave", async () => {
     const a = await user({ intentions: ["friendship"] });
     const b = await user({ intentions: ["friendship"] });
+    const S_FRIEND = await space("friendship", [a.id, b.id]);
     await a.call(`/spaces/${S_FRIEND}/messages`, { method: "POST", body: { body: "before clear" } });
     await a.call(`/spaces/${S_FRIEND}/clear`, { method: "POST" });
     assert.equal((await a.call(`/spaces/${S_FRIEND}/messages`)).json.items.length, 0);
@@ -290,13 +313,14 @@ describe("SEE API", { skip: !DB && "set TEST_DATABASE_URL to run API tests" }, (
 
     assert.equal((await a.call(`/spaces/${S_FRIEND}/leave`, { method: "POST" })).status, 200);
     assert.equal((await a.call(`/spaces/${S_FRIEND}/messages`)).status, 404);
-    await a.call("/me", { method: "PATCH", body: { intentions: ["friendship", "collaboration"] } });
-    assert.ok((await a.call("/spaces")).json.every((s: any) => s.id !== S_FRIEND), "not added back");
+    assert.ok((await a.call("/spaces")).json.every((s: any) => s.id !== S_FRIEND), "gone from the list");
+    assert.ok((await b.call(`/spaces/${S_FRIEND}`)).json.memberIds.every((id: string) => id !== a.id), "others no longer see them as a member");
   });
 
   it("hides the lie until revealed and blocks voting on your own game", async () => {
     const host = await user({ intentions: ["friendship"] });
     const guest = await user({ intentions: ["friendship"] });
+    const S_FRIEND = await space("friendship", [host.id, guest.id]);
     await host.call(`/spaces/${S_FRIEND}/games`, { method: "POST", body: { type: "two_truths", options: ["a", "b", "c"], lie_index: 2 } });
     const game = (await guest.call(`/spaces/${S_FRIEND}/games`)).json.items[0];
     assert.equal(game.lie_index, null);
@@ -308,6 +332,7 @@ describe("SEE API", { skip: !DB && "set TEST_DATABASE_URL to run API tests" }, (
 
   it("answers 404, not 500, for other people's Spaces and malformed ids", async () => {
     const outsider = await user({ intentions: ["collaboration"] });
+    const S_FRIEND = await space("friendship", []);
     assert.equal((await outsider.call(`/spaces/${S_FRIEND}/messages`)).status, 404);
     assert.equal((await outsider.call(`/spaces/${S_FRIEND}/messages`, { method: "POST", body: { body: "hi" } })).status, 404);
     assert.equal((await outsider.call("/spaces/not-a-uuid/messages")).status, 404);

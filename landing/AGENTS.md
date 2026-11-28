@@ -11,7 +11,7 @@
   answers from `src/lib/demo.ts` instead, so the test account never touches real accounts.
 
 ## Server
-- Routes: `server/src/app.ts` (`createApp`). Startup: `server/src/index.ts`. Demo content: `server/src/seed.ts`.
+- Routes: `server/src/app.ts` (`createApp`). Startup: `server/src/index.ts`.
 - To change the schema, add the next numbered file to `../migrations/` and grant `see_app` what it needs
   there. Never edit an applied migration.
 - Sign-in: email + password (`passwords.ts`, scrypt) or Google. Failed sign-ins and email sends are
@@ -24,8 +24,8 @@
 - Chat messages and intros are encrypted (`crypto.ts`, AES-256-GCM, key ring from `ENCRYPTION_KEYS`).
   The associated data ties each ciphertext to its row; the format is documented in the root README.
 - Who may read or change what (feeds, Spaces, games) is checked in `server/src/app.ts`.
-- `assignSpaces()` in `server/src/app.ts` puts new users into demo Spaces until a separate
-  matching service takes over.
+- The matching service (separate, role `see_matching`) creates Spaces and adds members. The API
+  only reads them; on the first open of a new Space it posts the member's intro (`postPendingIntros`).
 
 ## Rules for user input
 - Length limits and request checks are in `shared/validation.ts`, used by the server, the test
@@ -39,9 +39,8 @@
 
 ## Spaces
 - A Space is a `match_groups` row with a `chat_rooms` row; members are `group_members` rows.
-- A member can leave a Space (`member_status = 'left'`); automatic assignment never adds them back.
+- A member can leave a Space (`member_status = 'left'`); matching decides whether to match them again.
 - A member can clear the chat for themselves (`group_members.cleared_at`); others still see it.
-- Sample members are users with `is_demo = true`; they can't sign in.
 - Dropping an intention in the profile doesn't remove anyone from a Space.
 
 ## Test account

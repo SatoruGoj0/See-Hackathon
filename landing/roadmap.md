@@ -13,6 +13,5 @@
 - Encrypted chat messages and intros, per-role database rights
 
 ## Next
-- Matching service that puts people into Spaces (replaces `assignSpaces()`)
 - Out network recommendations based on interests and location
 - Instant chat updates instead of checking every 3 seconds (SSE with Postgres LISTEN/NOTIFY)

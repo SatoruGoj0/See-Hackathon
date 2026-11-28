@@ -449,27 +449,22 @@ export function createApp(cfg: AppConfig) {
   }
 
   /**
-   * Puts the user into the demo Spaces that match their intentions. Spaces they left stay left:
-   * their membership row is kept with member_status = 'left', so the insert skips it.
-   * A separate matching service will take this over.
-   * On joining a Space, the user's intro (if they wrote one) is posted as their first message there.
+   * Spaces are created by the matching service. The first time the app sees the user in a Space
+   * (an active membership without their intro there), it posts the intro, if they wrote one,
+   * as their first message, as promised during onboarding.
    */
-  async function assignSpaces(userId: string) {
-    const { rows: joined } = await q<{ room_id: string }>(
-      `WITH me AS (SELECT id, intentions FROM users WHERE id = $1),
-       ins AS (
-         INSERT INTO group_members (group_id, user_id, consent_status, consented_at, member_status)
-         SELECT g.id, me.id, 'accepted', now(), 'active' FROM match_groups g, me
-         WHERE g.is_demo AND NOT g.is_deleted AND g.goal_type = ANY(me.intentions)
-         ON CONFLICT (group_id, user_id) DO NOTHING
-         RETURNING group_id)
-       SELECT r.id AS room_id FROM ins JOIN chat_rooms r ON r.group_id = ins.group_id AND NOT r.is_deleted`,
+  async function postPendingIntros(userId: string) {
+    const { rows: rooms } = await q<{ room_id: string }>(
+      `SELECT r.id AS room_id
+       FROM group_members m JOIN chat_rooms r ON r.group_id = m.group_id AND NOT r.is_deleted
+       WHERE m.user_id = $1 AND ${activeMember("m")}
+         AND NOT EXISTS (SELECT 1 FROM messages x WHERE x.room_id = r.id AND x.sender_id = $1 AND x.message_type = 'intro')`,
       [userId],
     );
-    if (!joined.length) return;
+    if (!rooms.length) return;
     const intro = (await readBio(userId))?.trim();
     if (!intro) return;
-    for (const j of joined) await postMessage(j.room_id, userId, "intro", intro.slice(0, LIMITS.message));
+    for (const r of rooms) await postMessage(r.room_id, userId, "intro", intro.slice(0, LIMITS.message));
   }
 
   async function setInterests(userId: string, labels: string[]) {
@@ -555,8 +550,6 @@ export function createApp(cfg: AppConfig) {
     }
     if (interests) await setInterests(me, interests);
 
-    const { rows } = await q<{ onboarded: boolean }>(`SELECT onboarded FROM users WHERE id = $1`, [me]);
-    if (rows[0]?.onboarded) await assignSpaces(me);
     return c.json({ ok: true });
   });
 
@@ -637,6 +630,7 @@ export function createApp(cfg: AppConfig) {
   const spaceColumns = `g.id, COALESCE(g.name, 'Your Space') AS name, g.goal_type AS mode, g.description, g.is_demo`;
 
   app.get("/spaces", async (c) => {
+    await postPendingIntros(uid(c));
     const { rows } = await q(
       `SELECT ${spaceColumns},
          (SELECT count(*)::int FROM group_members m2 WHERE m2.group_id = g.id AND ${activeMember("m2")}) AS member_count
@@ -650,6 +644,7 @@ export function createApp(cfg: AppConfig) {
   app.get("/spaces/:id", async (c) => {
     const id = c.req.param("id");
     if (!(await membership(id, uid(c)))) return notFound(c);
+    await postPendingIntros(uid(c));
     const [space, members] = await Promise.all([
       q(`SELECT ${spaceColumns} FROM match_groups g WHERE g.id = $1`, [id]),
       q<{ user_id: string }>(`SELECT user_id FROM group_members WHERE group_id = $1 AND ${activeMember()} ORDER BY joined_at`, [id]),

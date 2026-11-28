@@ -20,12 +20,11 @@ To run the web app against it, start `bun run dev` in the project root: it forwa
 | File | What it does |
 | --- | --- |
 | `src/app.ts` | All routes and access checks |
-| `src/index.ts` | Reads settings, connects to Postgres, adds demo content, starts the server |
+| `src/index.ts` | Reads settings, connects to Postgres, starts the server |
 | `src/crypto.ts` | Encryption of chat messages and intros |
 | `src/passwords.ts` | Password hashing (scrypt) |
 | `src/limiter.ts` | Limits on failed sign-ins and email sends |
 | `src/email.ts` | Emails through Resend: confirmation and password reset |
-| `src/seed.ts` | Demo Spaces, sample members, messages and posts |
 | `test/api.test.ts` | API tests (need a database) |
 | `test/security.test.ts` | Encryption and password tests (no database) |
 
