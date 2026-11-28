@@ -58,15 +58,18 @@
   --color-ring: var(--ring);
   --color-ring-offset-background: var(--background);
   --color-tint: var(--tint);
+  --color-brand: var(--brand);
+  --color-brand-tint: var(--brand-tint);
   --color-sage: var(--sage);
   --color-terracotta: var(--terracotta);
   --color-friend: var(--friend);
   --color-friend-tint: var(--friend-tint);
   --color-collab: var(--collab);
   --color-collab-tint: var(--collab-tint);
-  --font-sans: "Inter", ui-sans-serif, system-ui, sans-serif;
-  --font-display: "Fraunces", Georgia, serif;
-  --font-brand: "Nunito", ui-rounded, system-ui, sans-serif;
+  /* One font everywhere: Rubik, its rounded corners echo the logo. */
+  --font-sans: "Rubik", ui-rounded, system-ui, sans-serif;
+  --font-display: "Rubik", ui-rounded, system-ui, sans-serif;
+  --font-brand: "Rubik", ui-rounded, system-ui, sans-serif;
   --shadow-soft: var(--shadow-soft);
   --color-chart-1: var(--chart-1);
   --color-chart-2: var(--chart-2);
@@ -87,63 +90,94 @@
   --app-header-height: 4.25rem;
   --radius: 1.25rem;
   --background: oklch(0.953 0.019 88);
-  --foreground: oklch(0.32 0.05 160);
+  --foreground: oklch(0.3 0.045 195);
   --card: oklch(0.985 0.008 88);
-  --card-foreground: oklch(0.32 0.05 160);
+  --card-foreground: oklch(0.3 0.045 195);
   --popover: oklch(0.985 0.008 88);
-  --popover-foreground: oklch(0.32 0.05 160);
-  --primary: oklch(0.32 0.05 160);
+  --popover-foreground: oklch(0.3 0.045 195);
+  --primary: oklch(0.42 0.075 188);
   --primary-foreground: oklch(0.97 0.012 88);
   --secondary: oklch(0.92 0.025 110);
-  --secondary-foreground: oklch(0.32 0.05 160);
+  --secondary-foreground: oklch(0.3 0.045 195);
   --muted: oklch(0.925 0.02 88);
-  --muted-foreground: oklch(0.47 0.03 160);
-  --accent: oklch(0.6 0.1 182);
+  --muted-foreground: oklch(0.47 0.03 192);
+  --accent: oklch(0.615 0.1 186);
   --accent-foreground: oklch(0.98 0.01 88);
-  --tint: oklch(0.93 0.035 170);
+  --tint: oklch(0.93 0.035 186);
+  /* The logo's teal and its light tint */
+  --brand: oklch(0.615 0.1 186);
+  --brand-tint: oklch(0.93 0.035 186);
   --sage: oklch(0.76 0.05 128);
   --terracotta: oklch(0.62 0.09 50);
-  --friend: oklch(0.48 0.13 260);
-  --friend-tint: oklch(0.94 0.025 255);
-  --collab: oklch(0.32 0.05 160);
-  --collab-tint: oklch(0.93 0.035 170);
+  --friend: oklch(0.438 0.086 237.3);
+  --friend-tint: oklch(0.92 0.03 234);
+  --collab: oklch(0.508 0.076 119.9);
+  --collab-tint: oklch(0.93 0.045 112);
   --destructive: oklch(0.577 0.2 27);
   --destructive-foreground: oklch(0.98 0.01 88);
   --border: oklch(0.88 0.02 100);
   --input: oklch(0.86 0.02 100);
-  --ring: oklch(0.6 0.1 182);
-  --chart-1: oklch(0.6 0.1 182);
-  --chart-2: oklch(0.48 0.13 260);
+  --ring: oklch(0.615 0.1 186);
+  --chart-1: oklch(0.615 0.1 186);
+  --chart-2: oklch(0.438 0.086 237.3);
   --chart-3: oklch(0.62 0.09 50);
   --chart-4: oklch(0.76 0.05 128);
-  --chart-5: oklch(0.32 0.05 160);
+  --chart-5: oklch(0.3 0.045 195);
   --sidebar: oklch(0.97 0.012 88);
-  --sidebar-foreground: oklch(0.32 0.05 160);
-  --sidebar-primary: oklch(0.32 0.05 160);
+  --sidebar-foreground: oklch(0.3 0.045 195);
+  --sidebar-primary: oklch(0.42 0.075 188);
   --sidebar-primary-foreground: oklch(0.97 0.012 88);
-  --sidebar-accent: oklch(0.93 0.035 170);
-  --sidebar-accent-foreground: oklch(0.32 0.05 160);
+  --sidebar-accent: oklch(0.93 0.035 186);
+  --sidebar-accent-foreground: oklch(0.3 0.045 195);
   --sidebar-border: oklch(0.88 0.02 100);
-  --sidebar-ring: oklch(0.6 0.1 182);
+  --sidebar-ring: oklch(0.615 0.1 186);
   --shadow-soft: 0 12px 32px -16px color-mix(in oklab, var(--primary) 35%, transparent);
 }
 
 /* Mode themes for the signed-in app */
+/* Friendship palette: Merino #F5EEDD, Rock Blue #84B3CE, Venice Blue #16587B */
 .theme-friendship {
-  --primary: oklch(0.48 0.13 260);
-  --accent: oklch(0.56 0.14 250);
-  --ring: oklch(0.56 0.14 250);
-  --tint: oklch(0.94 0.025 255);
-  --secondary: oklch(0.92 0.03 255);
-  --secondary-foreground: oklch(0.3 0.09 262);
-  --sidebar-accent: oklch(0.92 0.03 255);
-  --sidebar-accent-foreground: oklch(0.3 0.09 262);
+  --background: oklch(0.95 0.024 88.2);
+  --foreground: oklch(0.3 0.06 240);
+  --card: oklch(0.985 0.012 88);
+  --card-foreground: oklch(0.3 0.06 240);
+  --popover: oklch(0.985 0.012 88);
+  --popover-foreground: oklch(0.3 0.06 240);
+  --primary: oklch(0.438 0.086 237.3);
+  --primary-foreground: oklch(0.95 0.024 88.2);
+  --accent: oklch(0.743 0.063 233.9);
+  --accent-foreground: oklch(0.3 0.06 240);
+  --ring: oklch(0.438 0.086 237.3);
+  --tint: oklch(0.92 0.03 234);
+  --secondary: oklch(0.92 0.03 234);
+  --secondary-foreground: oklch(0.3 0.06 240);
+  --muted: oklch(0.925 0.022 88);
+  --muted-foreground: oklch(0.45 0.05 238);
+  --sidebar-accent: oklch(0.92 0.03 234);
+  --sidebar-accent-foreground: oklch(0.3 0.06 240);
 }
+/* Collaboration palette: Olive Leaf #606C38, Black Forest #283618, Cornsilk #FEFAE0 */
 .theme-collaboration {
-  --primary: oklch(0.32 0.05 160);
-  --accent: oklch(0.6 0.1 182);
-  --ring: oklch(0.6 0.1 182);
-  --tint: oklch(0.93 0.035 170);
+  --background: oklch(0.981 0.034 99.8);
+  --foreground: oklch(0.312 0.053 129.6);
+  --card: oklch(0.993 0.016 100);
+  --card-foreground: oklch(0.312 0.053 129.6);
+  --popover: oklch(0.993 0.016 100);
+  --popover-foreground: oklch(0.312 0.053 129.6);
+  --primary: oklch(0.312 0.053 129.6);
+  --primary-foreground: oklch(0.981 0.034 99.8);
+  --accent: oklch(0.508 0.076 119.9);
+  --accent-foreground: oklch(0.981 0.034 99.8);
+  --ring: oklch(0.508 0.076 119.9);
+  --tint: oklch(0.93 0.045 112);
+  --secondary: oklch(0.93 0.045 112);
+  --secondary-foreground: oklch(0.312 0.053 129.6);
+  --muted: oklch(0.95 0.035 104);
+  --muted-foreground: oklch(0.45 0.05 125);
+  --border: oklch(0.88 0.045 108);
+  --input: oklch(0.86 0.045 108);
+  --sidebar-accent: oklch(0.93 0.045 112);
+  --sidebar-accent-foreground: oklch(0.312 0.053 129.6);
 }
 
 .dark {
@@ -167,4 +201,12 @@
   @media (prefers-reduced-motion: reduce) {
     * { animation: none !important; transition: none !important; }
   }
+}
+
+/* Soft, uneven shapes that echo the rounded letters of the logo. Used for background decoration. */
+.blob {
+  border-radius: 58% 42% 63% 37% / 48% 57% 43% 52%;
+}
+.blob-alt {
+  border-radius: 41% 59% 38% 62% / 60% 44% 56% 40%;
 }

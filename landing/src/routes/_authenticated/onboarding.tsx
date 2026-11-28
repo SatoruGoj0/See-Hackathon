@@ -1,4 +1,5 @@
 import { createFileRoute, redirect, useNavigate } from "@tanstack/react-router";
+import { Logo } from "@/components/see/Logo";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
 import { toast } from "sonner";
@@ -87,7 +88,7 @@ function Onboarding() {
               <ChevronLeft strokeWidth={1.5} />
             </button>
           ) : <span />}
-          <span className="text-center font-brand text-2xl font-black">SEE</span>
+          <Logo className="mx-auto h-8 text-brand" />
         </div>
         <div className="mt-6 flex justify-between text-xs font-medium text-muted-foreground">
           <span>Step {stepNumber[step]} of 3</span>

@@ -20,14 +20,15 @@ export const logMailer: Mailer = async (email) => {
   console.log(`[email] to ${email.to}: ${email.subject}\n${email.text}`);
 };
 
+// The logo is served by the site the link points to; if the mail app blocks images, alt text shows "SEE".
 const page = (title: string, intro: string, link: string, button: string, outro: string) => `<!doctype html>
-<html><body style="margin:0;padding:24px;background:#f6f3ea;font-family:system-ui,-apple-system,sans-serif;color:#1f3d33">
+<html><body style="margin:0;padding:24px;background:#f4efe4;font-family:Rubik,system-ui,-apple-system,sans-serif;color:#0a3535">
 <div style="max-width:480px;margin:0 auto;background:#fffdf8;border-radius:16px;padding:32px">
-<p style="font-size:22px;font-weight:800;margin:0 0 24px">SEE</p>
+<p style="margin:0 0 24px"><img src="${new URL(link).origin}/see-logo-email.png" width="96" height="47" alt="SEE" style="display:block;border:0;color:#20988e;font-size:22px;font-weight:800"></p>
 <h1 style="font-size:20px;margin:0 0 12px">${title}</h1>
 <p style="margin:0 0 24px;line-height:1.5">${intro}</p>
-<p style="margin:0 0 24px"><a href="${link}" style="display:inline-block;background:#1f3d33;color:#fff;text-decoration:none;padding:12px 24px;border-radius:999px;font-weight:600">${button}</a></p>
-<p style="margin:0;font-size:13px;line-height:1.5;color:#5b6f67">${outro}</p>
+<p style="margin:0 0 24px"><a href="${link}" style="display:inline-block;background:#005a55;color:#fff;text-decoration:none;padding:12px 24px;border-radius:999px;font-weight:600">${button}</a></p>
+<p style="margin:0;font-size:13px;line-height:1.5;color:#4f6b69">${outro}</p>
 </div></body></html>`;
 
 export function verifyEmailMessage(to: string, link: string): Email {

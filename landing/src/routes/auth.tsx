@@ -47,8 +47,8 @@ function AuthPage() {
   };
   return (
     <div className="relative flex min-h-screen flex-col overflow-hidden bg-background px-6 py-6">
-      <div aria-hidden="true" className="pointer-events-none absolute -bottom-24 -right-24 h-80 w-80 rounded-full bg-sage/50" />
-      <div aria-hidden="true" className="pointer-events-none absolute -bottom-6 right-44 h-36 w-36 rounded-full bg-terracotta/30" />
+      <div aria-hidden="true" className="blob pointer-events-none absolute -bottom-28 -right-24 h-96 w-96 rotate-12 bg-brand/20" />
+      <div aria-hidden="true" className="blob-alt pointer-events-none absolute -bottom-8 right-48 h-36 w-40 -rotate-6 bg-terracotta/25" />
       <div className="relative flex items-center justify-between">
         <Wordmark withTagline />
         <Link to="/" className="inline-flex min-h-11 items-center text-sm font-semibold">Back</Link>

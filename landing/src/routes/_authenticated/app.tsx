@@ -1,4 +1,5 @@
 import { createFileRoute, Link, Outlet, redirect, useNavigate, useRouterState } from "@tanstack/react-router";
+import { Logo } from "@/components/see/Logo";
 import { useQueryClient } from "@tanstack/react-query";
 import { useMemo } from "react";
 import { HeartHandshake, Lightbulb, LogOut, MessagesSquare, Newspaper, UserRound } from "lucide-react";
@@ -55,7 +56,7 @@ function Shell() {
     <div className={cn("min-h-screen bg-background transition-colors duration-200", onFeed && (mode === "friendship" ? "theme-friendship" : "theme-collaboration"))}>
       <header className="sticky top-0 z-40 h-[var(--app-header-height)] border-b border-border bg-background/95 backdrop-blur-sm">
         <div className="mx-auto grid h-full max-w-6xl grid-cols-[auto_minmax(0,1fr)_auto] items-center gap-4 px-4 py-3">
-          <Link to="/app" className="font-brand text-2xl font-black text-primary">SEE</Link>
+          <Link to="/app" aria-label="SEE feed" className="inline-flex text-brand"><Logo className="h-8" title="SEE" /></Link>
           <div className="flex justify-center">
             {onFeed && available.length > 1 && (
               <div role="radiogroup" aria-label="Mode" className="inline-flex rounded-full bg-muted p-1">

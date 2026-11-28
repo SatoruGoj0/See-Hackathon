@@ -55,8 +55,10 @@
 ## UI
 - The Friendship / Collaboration switch is shown on the feed only and themes only the feed.
   A Space page uses its own mode's theme; other pages use the default SEE colours.
-- Friendship uses the blue theme (`.theme-friendship`), Collaboration the green one
-  (`.theme-collaboration`), both in `src/styles.css`.
+- Brand: the logo is `src/components/see/Logo.tsx` (SVG, takes the text colour; files in `public/`).
+  Default colours follow the logo teal (`--brand`). One font everywhere: Rubik.
+- Friendship uses Merino / Rock Blue / Venice Blue (`.theme-friendship`), Collaboration uses
+  Cornsilk / Olive Leaf / Black Forest (`.theme-collaboration`), both in `src/styles.css`.
 - The app header and the sticky feed toolbar share `--app-header-height`.
 
 ## Tests
