@@ -7,12 +7,14 @@ import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle, DialogTrigger } from "@/components/ui/dialog";
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "@/components/ui/tooltip";
 import { CreateMeetupDialog, type MeetupPrefill } from "@/components/see/CreateMeetupDialog";
+import { InlineTranslator } from "@/components/see/InlineTranslator";
 import { MeetupCard } from "@/components/see/MeetupCard";
 import { useMode } from "@/components/see/mode";
 import { PersonAvatar } from "@/components/see/PersonAvatar";
 import { api } from "@/lib/api";
-import { FEED_SCOPES, FEED_SCOPE_LABEL, feedMeetupsQuery, feedRecommendationsQuery, googleMapsUrl, initialsOf, MODE_LABEL, postsQuery, resolveAuthor, timeAgo, toAuthors, type Authors, type FeedRecommendation, type FeedScope, type Mode, type Post } from "@/lib/see";
-import { LIMITS } from "../../../shared/validation";
+import { FEED_SCOPES, FEED_SCOPE_LABEL, feedMeetupsQuery, feedRecommendationsQuery, googleMapsUrl, initialsOf, MODE_LABEL, postsQuery, resolveAuthor, timeAgo, toAuthors, type Authors, type FeedRecommendation, type FeedScope, type Mode, type Post, type TranslateLang } from "@/lib/see";
+import { useTranslatePreferences } from "@/lib/translate";
+import { LIMITS, TRANSLATE_LANGS } from "../../../shared/validation";
 import { cn } from "@/lib/utils";
 
 export const Route = createFileRoute("/_authenticated/app/")({
@@ -31,6 +33,7 @@ type FeedTab = FeedScope | "meetups";
 
 function Feed() {
   const { mode } = useMode();
+  const { preferredLang, setPreferredLang } = useTranslatePreferences();
   const qc = useQueryClient();
   const [tab, setTab] = useState<FeedTab>("in");
   // Meetups follow the Friendship / Collaboration switch, like the posts.
@@ -108,7 +111,20 @@ function Feed() {
               </Button>
             ))}
           </div>
-          <div className="flex shrink-0 items-center gap-1">
+          <div className="flex shrink-0 items-center gap-1.5">
+            <select
+              value={preferredLang}
+              onChange={(e) => setPreferredLang(e.target.value as TranslateLang)}
+              aria-label="Preferred reading language"
+              title="Translate posts & meetups to"
+              className="h-9 rounded-[8px] border border-border bg-background px-2 text-xs font-semibold text-muted-foreground outline-hidden focus:border-accent"
+            >
+              {TRANSLATE_LANGS.map((lang) => (
+                <option key={lang} value={lang}>
+                  {lang.toUpperCase()}
+                </option>
+              ))}
+            </select>
             <div className="h-11 w-11">
               {tab === "out" && (
                 <Tooltip>
@@ -240,7 +256,7 @@ function Feed() {
           <div className="divide-y divide-border" role="tabpanel" aria-label={FEED_SCOPE_LABEL[scope]}>
           {posts.isPending && <p className="text-muted-foreground">Loading posts…</p>}
           {posts.isError && <p className="text-destructive">Couldn't load the feed.</p>}
-          {visible.map((p) => <PostCard key={p.id} post={p} authors={authors} mode={mode} />)}
+          {visible.map((p) => <PostCard key={p.id} post={p} authors={authors} mode={mode} preferredLang={preferredLang} />)}
           {!posts.isPending && !posts.isError && visible.length === 0 && (
             <p className="py-8 text-sm text-muted-foreground">{scope === "in" ? "No posts from your Spaces yet. Say hello in a Space." : "Nothing outside your network yet. New people land here as they join."}</p>
           )}
@@ -313,7 +329,17 @@ function Composer({ mode, onPublished }: { mode: Mode; onPublished: () => void }
   );
 }
 
-function PostCard({ post, authors, mode }: { post: Post; authors: Authors; mode: Mode }) {
+function PostCard({
+  post,
+  authors,
+  mode,
+  preferredLang,
+}: {
+  post: Post;
+  authors: Authors;
+  mode: Mode;
+  preferredLang: TranslateLang;
+}) {
   const { me } = Route.useRouteContext();
   const qc = useQueryClient();
   const [open, setOpen] = useState(false);
@@ -337,6 +363,7 @@ function PostCard({ post, authors, mode }: { post: Post; authors: Authors; mode:
       </div>
       {post.tag && <p className="mt-3 break-words text-xs font-medium text-primary">{post.tag}</p>}
       <p className="mt-3 whitespace-pre-wrap break-words text-[15px] leading-relaxed">{post.body}</p>
+      <InlineTranslator text={post.body} targetLang={preferredLang} label="Translate post" />
       <div className="mt-2 flex items-center gap-1 text-sm text-muted-foreground">
         <Button variant="ghost" onClick={() => like.mutate()} aria-label={post.liked ? "Unlike post" : "Like post"} aria-pressed={post.liked} className={cn("h-11 gap-1.5 rounded-[8px] px-3 text-muted-foreground", post.liked && "text-primary")}>
           <Heart className={cn("h-4 w-4", post.liked && "fill-current")} strokeWidth={1.5} /> {post.like_count}
@@ -357,7 +384,10 @@ function PostCard({ post, authors, mode }: { post: Post; authors: Authors; mode:
             return (
               <div key={c.id} className="flex gap-2">
                 <PersonAvatar author={a} size={28} />
-                <div className="min-w-0 break-words rounded-[8px] bg-muted px-3 py-2 text-sm"><span className="font-semibold">{a.name}</span> {c.body}</div>
+                <div className="min-w-0 flex-1 break-words rounded-[8px] bg-muted px-3 py-2 text-sm">
+                  <span className="font-semibold">{a.name}</span> {c.body}
+                  <InlineTranslator text={c.body} targetLang={preferredLang} label="Translate" className="mt-1" />
+                </div>
               </div>
             );
           })}

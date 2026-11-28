@@ -8,7 +8,7 @@ import { after, before, describe, it } from "node:test";
 import pg from "pg";
 import { createApp, hashToken } from "../src/app.ts";
 import { createMatchingClient } from "../src/clients.ts";
-import { computeOverlappingTimeSlots, validateGroundedSuggestions } from "../src/concierge.ts";
+import { createConcierge, computeOverlappingTimeSlots, isLikelyEnglishAscii, validateGroundedSuggestions } from "../src/concierge.ts";
 import { loadConfig } from "../src/config.ts";
 import { createDb, type UserRecord } from "../src/db.ts";
 import type { Email } from "../src/email.ts";
@@ -187,6 +187,65 @@ describe("createMatchingClient", () => {
     } finally {
       console.warn = origWarn;
     }
+  });
+});
+
+describe("translation helpers", () => {
+  it("detects ASCII English messages and skips unnecessary rewrites", () => {
+    assert.equal(isLikelyEnglishAscii("Hey Nino! Coffee at 7? 👋"), true);
+    assert.equal(isLikelyEnglishAscii("გამარჯობა, შევხვდეთ სტამბაში"), false);
+    assert.equal(isLikelyEnglishAscii("Привет! Как дела?"), false);
+  });
+
+  it("translates via configured LLM, preserves same-language text, and throws when unconfigured", async () => {
+    const unconfigured = createConcierge({
+      provider: null,
+      apiKey: null,
+      model: "gpt-4o-mini",
+      baseUrl: null,
+      timeoutMs: 2000,
+    });
+    await assert.rejects(unconfigured.translateText({ text: "გამარჯობა", targetLang: "en" }), /not configured/);
+
+    const mocked = createConcierge(
+      { provider: "openai", apiKey: "test-key", model: "gpt-4o-mini", baseUrl: null, timeoutMs: 2000 },
+      async () =>
+        Response.json({
+          choices: [
+            {
+              message: {
+                content: JSON.stringify({ sourceLang: "ka", translatedText: "Hello, let's meet at Stamba!" }),
+              },
+            },
+          ],
+        }),
+    );
+    const res = await mocked.translateText({ text: "გამარჯობა, შევხვდეთ სტამბაში!", targetLang: "en" });
+    assert.deepEqual(res, {
+      translatedText: "Hello, let's meet at Stamba!",
+      sourceLang: "ka",
+      alreadyInTargetLang: false,
+    });
+
+    const sameLang = createConcierge(
+      { provider: "openai", apiKey: "test-key", model: "gpt-4o-mini", baseUrl: null, timeoutMs: 2000 },
+      async () =>
+        Response.json({
+          choices: [
+            {
+              message: {
+                content: JSON.stringify({ sourceLang: "ka", translatedText: "Slightly reworded" }),
+              },
+            },
+          ],
+        }),
+    );
+    const sameRes = await sameLang.translateText({ text: "გამარჯობა", targetLang: "ka" });
+    assert.deepEqual(sameRes, {
+      translatedText: "გამარჯობა",
+      sourceLang: "ka",
+      alreadyInTargetLang: true,
+    });
   });
 });
 
@@ -1268,5 +1327,73 @@ describe("SEE API", { skip: !DB && "set TEST_DATABASE_URL to run API tests" }, (
     const recJson = (await recRes.json()) as { items: any[] };
     assert.equal(recJson.items.length, 2);
     assert.ok(recJson.items.every((r) => r.intention === "collaboration"));
+  });
+
+  it("translates chat messages with Postgres cache hit/miss, English pass-through, and 503 when LLM is unconfigured", async () => {
+    const trUser = await user("Translator", { intentions: ["friendship"] });
+    assert.equal((await app.request("/api/translate", { method: "POST", body: JSON.stringify({ text: "გამარჯობა" }) })).status, 401);
+
+    let llmCalls = 0;
+    const trApp = createApp({
+      pool,
+      appUrl: APP_URL,
+      llm: { provider: "openai", apiKey: "test-key", model: "gpt-4o-mini", baseUrl: null, timeoutMs: 2000 },
+      fetch: async (input) => {
+        if (String(input).includes("/chat/completions")) {
+          llmCalls += 1;
+          return Response.json({
+            choices: [
+              {
+                message: {
+                  content: JSON.stringify({ sourceLang: "ka", translatedText: "Hey, coffee at Stamba at 7?" }),
+                },
+              },
+            ],
+          });
+        }
+        return Response.json({});
+      },
+    });
+
+    const tokRows = await pool.query(`SELECT token FROM sessions WHERE user_id = $1`, [trUser.id]);
+    assert.ok(tokRows.rows[0]);
+    const rawTok = randomBytes(32).toString("hex");
+    await pool.query(`INSERT INTO sessions (token, user_id, expires_at) VALUES ($1, $2, now() + interval '1 day')`, [hashToken(rawTok), trUser.id]);
+    const callTr = async (body: unknown, targetApp = trApp) => {
+      const res = await targetApp.request("/api/translate", {
+        method: "POST",
+        headers: { cookie: `see_session=${rawTok}`, "content-type": "application/json" },
+        body: JSON.stringify(body),
+      });
+      return { status: res.status, json: (await res.json()) as any };
+    };
+
+    // 1. Smart English pass-through (zero LLM calls)
+    const enSkip = await callTr({ text: "Hey everyone, coffee at Stamba? 👋", targetLang: "en" });
+    assert.equal(enSkip.status, 200);
+    assert.equal(enSkip.json.alreadyInTargetLang, true);
+    assert.equal(enSkip.json.translatedText, "Hey everyone, coffee at Stamba? 👋");
+    assert.equal(llmCalls, 0);
+
+    // 2. Cache miss -> calls LLM once and stores in translation_cache
+    const miss = await callTr({ text: "გამარჯობა, სტამბაში ყავა 7-ზე?", targetLang: "en" });
+    assert.equal(miss.status, 200);
+    assert.equal(miss.json.translatedText, "Hey, coffee at Stamba at 7?");
+    assert.equal(miss.json.sourceLang, "ka");
+    assert.equal(miss.json.alreadyInTargetLang, false);
+    assert.equal(miss.json.cached, false);
+    assert.equal(llmCalls, 1);
+
+    // 3. Cache hit -> returns cached translation without calling LLM again
+    const hit = await callTr({ text: "გამარჯობა, სტამბაში ყავა 7-ზე?", targetLang: "en" });
+    assert.equal(hit.status, 200);
+    assert.equal(hit.json.translatedText, "Hey, coffee at Stamba at 7?");
+    assert.equal(hit.json.cached, true);
+    assert.equal(llmCalls, 1);
+
+    // 4. Graceful 503 when LLM is unconfigured
+    const noLlmRes = await callTr({ text: "Привет всем!", targetLang: "en" }, app);
+    assert.equal(noLlmRes.status, 503);
+    assert.equal(noLlmRes.json.error, "Translation service temporarily unavailable");
   });
 });

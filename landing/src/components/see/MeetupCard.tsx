@@ -2,10 +2,12 @@ import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
 import { Calendar, CheckCircle2, ExternalLink, MapPin, Sparkles, Users } from "lucide-react";
 import { toast } from "sonner";
+import { InlineTranslator } from "@/components/see/InlineTranslator";
 import { PersonAvatar } from "@/components/see/PersonAvatar";
 import { Button } from "@/components/ui/button";
 import { api } from "@/lib/api";
 import { googleMapsUrl, MODE_LABEL, resolveAuthor, type Authors, type Meetup } from "@/lib/see";
+import { useTranslatePreferences } from "@/lib/translate";
 import { cn } from "@/lib/utils";
 
 function formatMeetupTime(iso: string) {
@@ -30,6 +32,7 @@ export function MeetupCard({
   compact?: boolean;
 }) {
   const qc = useQueryClient();
+  const { preferredLang } = useTranslatePreferences();
   const isGoing = meetup.my_rsvp === "going";
   const isCheckedIn = meetup.my_rsvp === "checked_in";
   const inSeat = isGoing || isCheckedIn;
@@ -112,7 +115,10 @@ export function MeetupCard({
         {meetup.title}
       </h3>
       {meetup.description && (
-        <p className="mt-1 text-sm text-muted-foreground">{meetup.description}</p>
+        <div className="mt-1">
+          <p className="text-sm text-muted-foreground">{meetup.description}</p>
+          <InlineTranslator text={meetup.description} targetLang={preferredLang} label="Translate" />
+        </div>
       )}
 
       <div className="mt-3 space-y-1.5 text-sm text-muted-foreground">

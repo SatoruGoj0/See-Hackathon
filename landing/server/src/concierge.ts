@@ -1,4 +1,4 @@
-import { cleanText, type Mode } from "../../shared/validation.ts";
+import { cleanText, type Mode, type TranslateLang } from "../../shared/validation.ts";
 import type { MatchingMemberProfile, MatchingSpaceDetail, PartnerVenue } from "./clients.ts";
 import type { LlmConfig } from "./config.ts";
 import type { UserRecord } from "./db.ts";
@@ -268,14 +268,41 @@ function buildFallbackSuggestions(params: {
   return out.slice(0, 3);
 }
 
+const TRANSLATE_LANG_NAME: Record<TranslateLang, string> = {
+  en: "English",
+  ka: "Georgian",
+  ru: "Russian",
+};
+
+/** Returns true when all alphabetic letters in `text` are ASCII Latin letters (or there are no letters). */
+export function isLikelyEnglishAscii(text: string): boolean {
+  for (const ch of text) {
+    if (/\p{L}/u.test(ch) && !/[A-Za-z]/.test(ch)) {
+      return false;
+    }
+  }
+  return true;
+}
+
+function normalizeLangCode(raw: unknown): string {
+  if (typeof raw !== "string") return "unknown";
+  const v = raw.trim().toLowerCase();
+  if (!v) return "unknown";
+  if (v === "english" || v.startsWith("en-") || v.startsWith("en_")) return "en";
+  if (v === "georgian" || v === "ქართული" || v.startsWith("ka-") || v.startsWith("ka_")) return "ka";
+  if (v === "russian" || v === "русский" || v.startsWith("ru-") || v.startsWith("ru_")) return "ru";
+  return v.slice(0, 8);
+}
+
 async function callLlmJson(
   llm: LlmConfig,
   http: typeof fetch,
   systemPrompt: string,
   userPayload: unknown,
+  maxTimeoutMs = 3_500,
 ): Promise<unknown> {
   if (!llm.provider || !llm.apiKey) throw new Error("LLM not configured");
-  const timeout = Math.min(llm.timeoutMs, 3_500);
+  const timeout = Math.min(llm.timeoutMs, maxTimeoutMs);
 
   if (llm.provider === "openai") {
     const base = llm.baseUrl ?? "https://api.openai.com/v1";
@@ -582,5 +609,50 @@ export function createConcierge(llm: LlmConfig, http: typeof fetch = fetch) {
     return out;
   }
 
-  return { suggestSpaceMeetups, recommendForUser };
+  async function translateText(input: { text: string; targetLang: TranslateLang }): Promise<{
+    translatedText: string;
+    sourceLang: string;
+    alreadyInTargetLang: boolean;
+  }> {
+    if (!llm.provider || !llm.apiKey) {
+      throw new Error("Translation LLM is not configured");
+    }
+
+    const systemPrompt =
+      `You are a precise chat translator for SEE in Tbilisi. ` +
+      `Detect the source language ISO 639-1 code (e.g. "en", "ka", "ru") of the user's message, ` +
+      `and translate the message naturally into ${TRANSLATE_LANG_NAME[input.targetLang]} ("${input.targetLang}"). ` +
+      `Preserve tone, emojis, line breaks, and proper names/places. ` +
+      `If the text is already in "${input.targetLang}", set sourceLang to "${input.targetLang}" and return the original text unchanged. ` +
+      `Return strict JSON: {"sourceLang": string, "translatedText": string}.`;
+
+    const raw = (await callLlmJson(
+      llm,
+      http,
+      systemPrompt,
+      { text: input.text, targetLang: input.targetLang },
+      4_000,
+    )) as { sourceLang?: unknown; translatedText?: unknown } | null;
+
+    const sourceLang = normalizeLangCode(raw?.sourceLang);
+    const translatedText = typeof raw?.translatedText === "string" ? raw.translatedText.trim() : "";
+
+    if (sourceLang === input.targetLang) {
+      return {
+        translatedText: input.text,
+        sourceLang: input.targetLang,
+        alreadyInTargetLang: true,
+      };
+    }
+    if (!translatedText) {
+      throw new Error("Empty translation response");
+    }
+    return {
+      translatedText,
+      sourceLang,
+      alreadyInTargetLang: false,
+    };
+  }
+
+  return { suggestSpaceMeetups, recommendForUser, translateText };
 }

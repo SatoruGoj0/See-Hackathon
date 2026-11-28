@@ -903,6 +903,31 @@ export function createDb(pool: pg.Pool) {
     await q(`UPDATE games SET revealed = true WHERE id = $1 AND user_id = $2`, [gameId, userId]);
   }
 
+  // ---------- Translation Cache ----------
+  async function getCachedTranslation(textHash: string, targetLang: string) {
+    const { rows } = await q<{ source_lang: string | null; translated_text: string }>(
+      `SELECT source_lang, translated_text FROM translation_cache WHERE text_hash = $1 AND target_lang = $2`,
+      [textHash, targetLang],
+    );
+    return rows[0] ?? null;
+  }
+
+  async function saveCachedTranslation(input: {
+    textHash: string;
+    targetLang: string;
+    sourceLang: string | null;
+    translatedText: string;
+  }) {
+    await q(
+      `INSERT INTO translation_cache (text_hash, target_lang, source_lang, translated_text)
+       VALUES ($1, $2, $3, $4)
+       ON CONFLICT (text_hash, target_lang) DO UPDATE
+         SET source_lang = COALESCE(EXCLUDED.source_lang, translation_cache.source_lang),
+             translated_text = EXCLUDED.translated_text`,
+      [input.textHash, input.targetLang, input.sourceLang, input.translatedText],
+    );
+  }
+
   // ---------- Grounded Tbilisi Events ----------
   async function listTbilisiEvents(opts: { intention?: Mode | null; city?: string | null } = {}) {
     const params: unknown[] = [];
@@ -1274,6 +1299,8 @@ export function createDb(pool: pg.Pool) {
     castGameVote,
     revealGame,
     listTbilisiEvents,
+    getCachedTranslation,
+    saveCachedTranslation,
     listMeetups,
     getMeetupDetail,
     createMeetup,

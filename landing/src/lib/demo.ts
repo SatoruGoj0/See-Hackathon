@@ -19,6 +19,7 @@ import {
   parseNewMeetup,
   parseNewPost,
   parseProfilePatch,
+  parseTranslate,
   parseVoteChoice,
   type Result,
 } from "../../shared/validation";
@@ -396,6 +397,27 @@ export function demoApi(path: string, method: string, body: unknown): unknown {
       db.comments.push({ id: uuid(), post_id: id, user_id: ME, body: text, created_at: now() });
       return done({ ok: true });
     }
+  }
+
+  if (parts[0] === "translate" && method === "POST") {
+    const parsed = must(parseTranslate(body));
+    const hasGeorgian = /[\u10A0-\u10FF\u1C90-\u1CBF]/.test(parsed.text);
+    const hasCyrillic = /[\u0400-\u04FF]/.test(parsed.text);
+    const sourceLang = hasGeorgian ? "ka" : hasCyrillic ? "ru" : "en";
+    if (sourceLang === parsed.targetLang) {
+      return done({
+        translatedText: parsed.text,
+        sourceLang,
+        alreadyInTargetLang: true,
+        cached: false,
+      });
+    }
+    return done({
+      translatedText: `[${parsed.targetLang.toUpperCase()} preview] ${parsed.text}`,
+      sourceLang,
+      alreadyInTargetLang: false,
+      cached: false,
+    });
   }
 
   if (parts[0] === "matching" && parts[1] === "request" && method === "POST") {

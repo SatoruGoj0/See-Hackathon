@@ -199,6 +199,21 @@ export function parseMessage(input: unknown): Result<{ body: string; kind: "text
   return body ? ok({ body, kind: b["kind"] === "guide" ? "guide" : "text" }) : err("Write a message first");
 }
 
+export const TRANSLATE_LANGS = ["en", "ka", "ru"] as const;
+export type TranslateLang = (typeof TRANSLATE_LANGS)[number];
+export const isTranslateLang = (v: unknown): v is TranslateLang =>
+  typeof v === "string" && (TRANSLATE_LANGS as readonly string[]).includes(v);
+
+export function parseTranslate(input: unknown): Result<{ text: string; targetLang: TranslateLang }> {
+  const b = asInput(input);
+  const text = cleanText(b["text"], LIMITS.message);
+  if (!text) return err("Write something to translate");
+  const rawLang = b["targetLang"] ?? b["target_lang"] ?? "en";
+  const targetLang = typeof rawLang === "string" ? rawLang.trim().toLowerCase() : rawLang;
+  if (!isTranslateLang(targetLang)) return err("Choose English, Georgian, or Russian");
+  return ok({ text, targetLang });
+}
+
 export type NewGame =
   | { type: "two_truths"; options: string[]; lie_index: number }
   | { type: "would_you_rather"; options: string[] };

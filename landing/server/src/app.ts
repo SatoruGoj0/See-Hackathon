@@ -25,12 +25,13 @@ import {
   parseNewPost,
   parseProfilePatch,
   parseRegistration,
+  parseTranslate,
   parseVoteChoice,
   type Mode,
   type Result,
 } from "../../shared/validation.ts";
 import { createChatClient, createMatchingClient } from "./clients.ts";
-import { createConcierge } from "./concierge.ts";
+import { createConcierge, isLikelyEnglishAscii } from "./concierge.ts";
 import type { ChatServiceConfig, LlmConfig, RemoteServiceConfig } from "./config.ts";
 import { createDb, type EmailTokenPurpose } from "./db.ts";
 import { logMailer, resetPasswordMessage, verifyEmailMessage, type Mailer } from "./email.ts";
@@ -87,6 +88,8 @@ export function createApp(cfg: AppConfig) {
   const verifyResendByUser = new AttemptLimiter(3, 60 * 60_000);
   // Profile photos: 20 uploads per user an hour.
   const avatarByUser = new AttemptLimiter(20, 60 * 60_000);
+  // Chat translations: 60 requests per user per minute.
+  const translateByUser = new AttemptLimiter(60, 60_000);
 
   const db = createDb(cfg.pool);
   const matching = createMatchingClient(cfg.matching ?? { url: null, apiKey: null, timeoutMs: 5_000 }, http);
@@ -703,6 +706,58 @@ export function createApp(cfg: AppConfig) {
   });
 
   // ---------- SEEGuide AI Concierge ----------
+  app.post("/translate", async (c) => {
+    const me = uid(c);
+    if (translateByUser.blocked(me)) {
+      return c.json({ error: "Too many translation requests. Try again in a moment." }, 429);
+    }
+    translateByUser.fail(me);
+
+    const parsed = parseTranslate(await body(c));
+    if (!parsed.ok) return bad(c, parsed);
+    const { text, targetLang } = parsed.value;
+
+    if (targetLang === "en" && isLikelyEnglishAscii(text)) {
+      return c.json({
+        translatedText: text,
+        sourceLang: "en",
+        alreadyInTargetLang: true,
+        cached: false,
+      });
+    }
+
+    const textHash = createHash("sha256").update(text).digest("hex");
+    const cached = await db.getCachedTranslation(textHash, targetLang);
+    if (cached) {
+      const sourceLang = cached.source_lang ?? "unknown";
+      return c.json({
+        translatedText: cached.translated_text,
+        sourceLang,
+        alreadyInTargetLang: sourceLang === targetLang,
+        cached: true,
+      });
+    }
+
+    try {
+      const result = await concierge.translateText({ text, targetLang });
+      await db.saveCachedTranslation({
+        textHash,
+        targetLang,
+        sourceLang: result.sourceLang,
+        translatedText: result.translatedText,
+      });
+      return c.json({
+        translatedText: result.translatedText,
+        sourceLang: result.sourceLang,
+        alreadyInTargetLang: result.alreadyInTargetLang,
+        cached: false,
+      });
+    } catch (err) {
+      console.warn("Translation failed:", err instanceof Error ? err.message : err);
+      return c.json({ error: "Translation service temporarily unavailable" }, 503);
+    }
+  });
+
   app.post("/spaces/:id/ai-meetup-suggestions", async (c) => {
     const spaceId = c.req.param("id");
     if (!(await db.isSpaceMember(spaceId, uid(c)))) return notFound(c);
