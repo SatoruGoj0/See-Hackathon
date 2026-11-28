@@ -24,6 +24,32 @@ export type PartnerVenue = {
   address: string;
 };
 
+export type MatchingMemberProfile = {
+  user_id: string;
+  name: string;
+  intention: Mode;
+  district?: string | null;
+  availability_slots?: string[];
+  interests?: string[];
+  values?: string[];
+  goals?: string[];
+  skills_have?: string[];
+  skills_need?: string[];
+};
+
+export type MatchingSpaceDetail = {
+  space_id: string;
+  intention: Mode;
+  city: string;
+  member_ids: string[];
+  shared_ground_pct?: number;
+  metrics?: Record<string, number>;
+  why_together_cards?: Record<string, unknown>[];
+  seeguide_context?: { shared_hooks?: string[]; [k: string]: unknown };
+  recommended_partners?: PartnerVenue[];
+  member_profiles?: MatchingMemberProfile[];
+};
+
 export type MatchSpaceProposal = {
   name: string;
   mode: Mode;
@@ -130,10 +156,10 @@ export function createMatchingClient(cfg: RemoteServiceConfig, http: typeof fetc
       if (!res.ok || !Array.isArray(res.data)) return [];
       return res.data;
     },
-    /** Fetches Space detail (including `recommended_partners`) from Matching Engine when available. */
-    async getSpaceDetail(spaceId: string) {
+    /** Fetches Space detail (including `recommended_partners`, `seeguide_context`, `member_profiles`) from Matching Engine. */
+    async getSpaceDetail(spaceId: string): Promise<MatchingSpaceDetail | null> {
       if (!cfg.url) return null;
-      const res = await callJson<{ recommended_partners?: PartnerVenue[]; city?: string }>(
+      const res = await callJson<MatchingSpaceDetail>(
         cfg,
         http,
         `/api/v1/spaces/${encodeURIComponent(spaceId)}`,

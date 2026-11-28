@@ -28,6 +28,14 @@ export type ChatServiceConfig = RemoteServiceConfig & {
   proxyMessages: boolean;
 };
 
+export type LlmConfig = {
+  provider: "openai" | "gemini" | null;
+  apiKey: string | null;
+  model: string;
+  baseUrl: string | null;
+  timeoutMs: number;
+};
+
 export type ServerConfig = {
   host: string;
   port: number;
@@ -39,6 +47,7 @@ export type ServerConfig = {
   db: DbConfig;
   matching: RemoteServiceConfig;
   chat: ChatServiceConfig;
+  llm: LlmConfig;
 };
 
 const clean = (value: string | undefined): string | undefined => {
@@ -148,6 +157,17 @@ export function loadConfig(env: Record<string, string | undefined> = process.env
   const matchingUrl = toHttpUrl(env["MATCHING_ENGINE_URL"]);
   const chatUrl = toHttpUrl(env["CHAT_SERVER_URL"]);
 
+  const openAiKey = clean(env["OPENAI_API_KEY"]);
+  const geminiKey = clean(env["GEMINI_API_KEY"]);
+  const llmProvider: "openai" | "gemini" | null = openAiKey ? "openai" : geminiKey ? "gemini" : null;
+  const llmApiKey = openAiKey ?? geminiKey ?? null;
+  const llmModel =
+    llmProvider === "openai"
+      ? clean(env["OPENAI_MODEL"]) ?? "gpt-4o-mini"
+      : clean(env["GEMINI_MODEL"]) ?? "gemini-2.0-flash";
+  const llmBaseUrl = llmProvider === "openai" ? toHttpUrl(env["OPENAI_BASE_URL"]) : null;
+  const llmTimeoutMs = Math.min(toInt(clean(env["LLM_TIMEOUT_MS"]), 3_200, 200), 3_500);
+
   return {
     host: clean(env["HOST"]) ?? "127.0.0.1",
     port: toInt(clean(env["PORT"]), 8787),
@@ -179,6 +199,13 @@ export function loadConfig(env: Record<string, string | undefined> = process.env
       apiKey: clean(env["CHAT_SERVER_API_KEY"]) ?? null,
       timeoutMs: toInt(clean(env["CHAT_SERVER_TIMEOUT_MS"]), 5_000, 100),
       proxyMessages: clean(env["CHAT_PROXY_MESSAGES"]) === "true",
+    },
+    llm: {
+      provider: llmProvider,
+      apiKey: llmApiKey,
+      model: llmModel,
+      baseUrl: llmBaseUrl,
+      timeoutMs: llmTimeoutMs,
     },
   };
 }

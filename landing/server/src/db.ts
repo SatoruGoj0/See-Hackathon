@@ -796,6 +796,42 @@ export function createDb(pool: pg.Pool) {
     await q(`UPDATE games SET revealed = true WHERE id = $1 AND user_id = $2`, [gameId, userId]);
   }
 
+  // ---------- Grounded Tbilisi Events ----------
+  async function listTbilisiEvents(opts: { intention?: Mode | null; city?: string | null } = {}) {
+    const params: unknown[] = [];
+    const where: string[] = [];
+    if (opts.intention) {
+      params.push(opts.intention);
+      where.push(`intention = $${params.length}`);
+    }
+    if (opts.city) {
+      params.push(opts.city);
+      where.push(`lower(city) = lower($${params.length})`);
+    }
+    const { rows } = await q<{
+      event_id: string;
+      title: string;
+      partner_id: string;
+      venue_name: string;
+      venue_address: string;
+      district: string;
+      city: string;
+      intention: Mode;
+      tags: string[];
+      activity_hint: string;
+      starts_at: string;
+      max_seats: number;
+    }>(
+      `SELECT event_id, title, partner_id, venue_name, venue_address, district, city,
+              intention, tags, activity_hint, starts_at, max_seats
+       FROM tbilisi_events
+       ${where.length ? `WHERE ${where.join(" AND ")}` : ""}
+       ORDER BY starts_at ASC`,
+      params,
+    );
+    return rows;
+  }
+
   // ---------- Meetups ----------
   const MEETUP_SELECT = (userParamIndex: number) => `
     SELECT mt.*,
@@ -1088,6 +1124,7 @@ export function createDb(pool: pg.Pool) {
     getGameById,
     castGameVote,
     revealGame,
+    listTbilisiEvents,
     listMeetups,
     getMeetupDetail,
     createMeetup,

@@ -8,9 +8,10 @@ import {
   AlertDialogFooter, AlertDialogHeader, AlertDialogTitle,
 } from "@/components/ui/alert-dialog";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
-import { CreateMeetupDialog } from "@/components/see/CreateMeetupDialog";
+import { CreateMeetupDialog, type MeetupPrefill } from "@/components/see/CreateMeetupDialog";
 import { MeetupCard } from "@/components/see/MeetupCard";
 import { PersonAvatar } from "@/components/see/PersonAvatar";
+import { SeeGuideMeetupSuggestions } from "@/components/see/SeeGuideMeetupSuggestions";
 import { SpaceTour } from "@/components/see/SpaceTour";
 import { api } from "@/lib/api";
 import { gamesQuery, GUIDE_AUTHOR, resolveAuthor, spaceMeetupsQuery, spaceQuery, timeAgo, type Authors, type Game, type Meetup, type Mode, type Space } from "@/lib/see";
@@ -37,6 +38,14 @@ function SpacePage() {
   const space = useQuery(spaceQuery(spaceId));
   const [tab, setTab] = useState<"chat" | "games">("chat");
   const [planOpen, setPlanOpen] = useState(false);
+  const [meetupPrefill, setMeetupPrefill] = useState<MeetupPrefill | null>(null);
+  const [showGuideIdeas, setShowGuideIdeas] = useState(false);
+
+  const openPlanMeetup = (prefill: MeetupPrefill | null = null) => {
+    setMeetupPrefill(prefill);
+    setPlanOpen(true);
+  };
+
   if (space.isPending) return <p className="text-muted-foreground">Loading Space…</p>;
   if (space.isError || !space.data.space) return <p>This Space isn't available. <Link to="/app/spaces" className="underline">Back to Spaces</Link></p>;
   const { space: s, memberIds, authors } = space.data;
@@ -54,7 +63,7 @@ function SpacePage() {
         <div className="flex items-center gap-2">
           <button
             type="button"
-            onClick={() => setPlanOpen(true)}
+            onClick={() => openPlanMeetup(null)}
             className="inline-flex h-10 items-center gap-1.5 rounded-full bg-primary px-3.5 text-xs font-semibold text-primary-foreground sm:px-4 sm:text-sm"
           >
             <CalendarPlus className="h-4 w-4" strokeWidth={1.75} />
@@ -66,25 +75,64 @@ function SpacePage() {
       {!me.space_tour_done && <SpaceTour />}
       <div className="mt-4 grid gap-5 lg:grid-cols-[minmax(0,1fr)_300px]">
         <div className="min-w-0">
-          <div role="tablist" className="mb-3 inline-flex rounded-full bg-muted p-1">
-            {(["chat", "games"] as const).map((t) => (
-              <button key={t} role="tab" aria-selected={tab === t} onClick={() => setTab(t)}
-                className={cn("h-9 rounded-full px-4 text-sm font-semibold", tab === t ? "bg-primary text-primary-foreground" : "text-muted-foreground")}>
-                {t === "chat" ? "Chat" : "Games"}
-              </button>
-            ))}
+          <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
+            <div role="tablist" className="inline-flex rounded-full bg-muted p-1">
+              {(["chat", "games"] as const).map((t) => (
+                <button key={t} role="tab" aria-selected={tab === t} onClick={() => setTab(t)}
+                  className={cn("h-9 rounded-full px-4 text-sm font-semibold", tab === t ? "bg-primary text-primary-foreground" : "text-muted-foreground")}>
+                  {t === "chat" ? "Chat" : "Games"}
+                </button>
+              ))}
+            </div>
+            <button
+              type="button"
+              onClick={() => {
+                setTab("chat");
+                setShowGuideIdeas((v) => !v);
+              }}
+              className="inline-flex h-9 items-center gap-1.5 rounded-full border border-border bg-card px-3.5 text-xs font-semibold text-primary hover:bg-muted"
+            >
+              <Sparkle className="h-3.5 w-3.5" strokeWidth={1.75} />
+              <span>Ask SEEGuide for Meetup Ideas</span>
+            </button>
           </div>
-          {tab === "chat" ? <Chat spaceId={spaceId} onPlanMeetup={() => setPlanOpen(true)} /> : <Games spaceId={spaceId} />}
+          {tab === "chat" ? (
+            <Chat
+              spaceId={spaceId}
+              showGuideIdeas={showGuideIdeas}
+              onCloseGuideIdeas={() => setShowGuideIdeas(false)}
+              onPlanMeetup={() => openPlanMeetup(null)}
+              onCustomizeSuggestion={(prefill) => openPlanMeetup(prefill)}
+            />
+          ) : (
+            <Games spaceId={spaceId} />
+          )}
         </div>
-        <GuidePanel spaceId={spaceId} mode={s.mode} onPlay={() => setTab("games")} onPlanMeetup={() => setPlanOpen(true)} />
+        <GuidePanel
+          spaceId={spaceId}
+          mode={s.mode}
+          onPlay={() => setTab("games")}
+          onPlanMeetup={() => openPlanMeetup(null)}
+          onAskGuideIdeas={() => {
+            setTab("chat");
+            setShowGuideIdeas(true);
+          }}
+        />
       </div>
       <CreateMeetupDialog
         open={planOpen}
-        onOpenChange={setPlanOpen}
+        onOpenChange={(open) => {
+          setPlanOpen(open);
+          if (!open) setMeetupPrefill(null);
+        }}
         spaceId={spaceId}
         defaultIntention={s.mode}
         recommendedPartners={s.recommended_partners ?? []}
-        onCreated={() => setTab("chat")}
+        prefill={meetupPrefill}
+        onCreated={() => {
+          setTab("chat");
+          setShowGuideIdeas(false);
+        }}
       />
     </div>
   );
@@ -158,7 +206,19 @@ function SpaceMenu({ space }: { space: Space }) {
   );
 }
 
-function Chat({ spaceId, onPlanMeetup }: { spaceId: string; onPlanMeetup: () => void }) {
+function Chat({
+  spaceId,
+  showGuideIdeas,
+  onCloseGuideIdeas,
+  onPlanMeetup,
+  onCustomizeSuggestion,
+}: {
+  spaceId: string;
+  showGuideIdeas: boolean;
+  onCloseGuideIdeas: () => void;
+  onPlanMeetup: () => void;
+  onCustomizeSuggestion: (prefill: MeetupPrefill) => void;
+}) {
   const { me } = Route.useRouteContext();
   const chat = useSpaceMessages(spaceId);
   const spaceMeetups = useQuery(spaceMeetupsQuery(spaceId));
@@ -176,7 +236,8 @@ function Chat({ spaceId, onPlanMeetup }: { spaceId: string; onPlanMeetup: () => 
     for (const m of meetupItems) map.set(m.id, m);
     return map;
   }, [meetupItems]);
-  const activeMeetup = meetupItems.find((m) => m.status === "scheduled") ?? meetupItems[0];
+  const activeMeetup = meetupItems.find((m) => m.status === "scheduled");
+  const shouldShowGuideCard = showGuideIdeas || (spaceMeetups.isSuccess && !activeMeetup);
 
   // Keep the view steady: jump to the bottom for new messages (if the reader was there, or sent it),
   // and keep the reading position when older messages are added on top.
@@ -204,13 +265,21 @@ function Chat({ spaceId, onPlanMeetup }: { spaceId: string; onPlanMeetup: () => 
     onError: (e) => toast.error(e instanceof Error ? e.message : "Message not sent"),
   });
   return (
-    <div className="flex h-[calc(100vh-260px)] min-h-[420px] flex-col rounded-3xl border border-border bg-card">
-      {activeMeetup && (
-        <div className="border-b border-border bg-tint/40 p-3">
-          <p className="mb-2 text-[11px] font-semibold uppercase tracking-widest text-primary">Active Space Meetup</p>
-          <MeetupCard meetup={activeMeetup} authors={meetupAuthors} compact />
-        </div>
+    <div className="space-y-3">
+      {shouldShowGuideCard && (
+        <SeeGuideMeetupSuggestions
+          spaceId={spaceId}
+          onCustomize={onCustomizeSuggestion}
+          onScheduled={onCloseGuideIdeas}
+        />
       )}
+      <div className="flex h-[calc(100vh-260px)] min-h-[420px] flex-col rounded-3xl border border-border bg-card">
+        {activeMeetup && (
+          <div className="border-b border-border bg-tint/40 p-3">
+            <p className="mb-2 text-[11px] font-semibold uppercase tracking-widest text-primary">Active Space Meetup</p>
+            <MeetupCard meetup={activeMeetup} authors={meetupAuthors} compact />
+          </div>
+        )}
       <div
         ref={scroller}
         onScroll={(e) => { const el = e.currentTarget; nearBottom.current = el.scrollHeight - el.scrollTop - el.clientHeight < 80; }}
@@ -279,11 +348,24 @@ function Chat({ spaceId, onPlanMeetup }: { spaceId: string; onPlanMeetup: () => 
           <Send className="h-5 w-5" strokeWidth={1.5} />
         </button>
       </form>
+      </div>
     </div>
   );
 }
 
-function GuidePanel({ spaceId, mode, onPlay, onPlanMeetup }: { spaceId: string; mode: Mode; onPlay: () => void; onPlanMeetup: () => void }) {
+function GuidePanel({
+  spaceId,
+  mode,
+  onPlay,
+  onPlanMeetup,
+  onAskGuideIdeas,
+}: {
+  spaceId: string;
+  mode: Mode;
+  onPlay: () => void;
+  onPlanMeetup: () => void;
+  onAskGuideIdeas: () => void;
+}) {
   const qc = useQueryClient();
   const [offset, setOffset] = useState(0);
   const topic = pick(TOPICS[mode], daySeed() + offset);
@@ -305,8 +387,14 @@ function GuidePanel({ spaceId, mode, onPlay, onPlanMeetup }: { spaceId: string; 
       <div className="rounded-3xl bg-tint p-5">
         <p className="text-xs font-semibold uppercase tracking-widest text-primary">SEEGuide says</p>
         <p className="mt-2 text-sm leading-relaxed">{nudge}</p>
-        <button onClick={onPlanMeetup}
-          className="mt-3 text-sm font-semibold text-primary underline-offset-4 hover:underline">Plan an IRL meetup</button>
+        <div className="mt-3 flex flex-wrap gap-3">
+          <button onClick={onAskGuideIdeas} className="text-sm font-semibold text-primary underline-offset-4 hover:underline">
+            Ask SEEGuide for meetup ideas
+          </button>
+          <button onClick={onPlanMeetup} className="text-sm font-semibold text-muted-foreground underline-offset-4 hover:text-foreground hover:underline">
+            Custom meetup
+          </button>
+        </div>
       </div>
       <button onClick={onPlay} className="w-full rounded-3xl border border-border bg-card p-5 text-left hover:bg-muted">
         <span><span className="block font-semibold">Play a game</span><span className="text-sm text-muted-foreground">Two Truths and a Lie, Would You Rather</span></span>

@@ -44,12 +44,34 @@ function osmEmbedUrl(lat: number, lon: number) {
   return `https://www.openstreetmap.org/export/embed.html?bbox=${encodeURIComponent(bbox)}&layer=mapnik&marker=${lat},${lon}`;
 }
 
+function toDateTimeLocalValue(iso?: string | null) {
+  if (!iso) return defaultDateTimeLocal();
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return defaultDateTimeLocal();
+  const pad = (n: number) => String(n).padStart(2, "0");
+  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(d.getHours())}:${pad(d.getMinutes())}`;
+}
+
+export type MeetupPrefill = {
+  title?: string;
+  description?: string;
+  intention?: Mode;
+  partner_id?: string | null;
+  venue_name?: string;
+  venue_address?: string | null;
+  district?: string | null;
+  city?: string;
+  starts_at?: string;
+  max_seats?: number;
+};
+
 export function CreateMeetupDialog({
   open,
   onOpenChange,
   spaceId = null,
   defaultIntention,
   recommendedPartners = [],
+  prefill = null,
   onCreated,
 }: {
   open: boolean;
@@ -57,6 +79,7 @@ export function CreateMeetupDialog({
   spaceId?: string | null;
   defaultIntention: Mode;
   recommendedPartners?: PartnerVenue[];
+  prefill?: MeetupPrefill | null;
   onCreated?: () => void;
 }) {
   const qc = useQueryClient();
@@ -77,10 +100,21 @@ export function CreateMeetupDialog({
   const [places, setPlaces] = useState<PlaceSuggestion[]>([]);
 
   useEffect(() => {
-    if (open) {
-      setIntention(defaultIntention);
+    if (!open) return;
+    setIntention(prefill?.intention ?? defaultIntention);
+    if (prefill) {
+      setTitle(prefill.title ?? "");
+      setDescription(prefill.description ?? "");
+      setStartsAt(toDateTimeLocalValue(prefill.starts_at));
+      setMaxSeats(Math.min(6, Math.max(4, prefill.max_seats ?? 6)));
+      setPartnerId(prefill.partner_id ?? null);
+      setVenueName(prefill.venue_name ?? "");
+      setVenueAddress(prefill.venue_address ?? "");
+      setDistrict(prefill.district ?? "");
+      setCity(prefill.city ?? "Tbilisi");
+      setCoords(null);
     }
-  }, [open, defaultIntention]);
+  }, [open, defaultIntention, prefill]);
 
   const partners = useQuery({
     ...partnersQuery("Tbilisi", intention),

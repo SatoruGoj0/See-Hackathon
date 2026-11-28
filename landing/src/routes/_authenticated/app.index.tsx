@@ -2,16 +2,16 @@ import { createFileRoute, Link } from "@tanstack/react-router";
 import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { toast } from "sonner";
-import { CalendarPlus, Heart, MessageCircle, PenLine, Send, Settings2, Trash2 } from "lucide-react";
+import { Calendar, CalendarPlus, ExternalLink, Heart, MapPin, MessageCircle, PenLine, Send, Settings2, Sparkle, Trash2 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle, DialogTrigger } from "@/components/ui/dialog";
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "@/components/ui/tooltip";
-import { CreateMeetupDialog } from "@/components/see/CreateMeetupDialog";
+import { CreateMeetupDialog, type MeetupPrefill } from "@/components/see/CreateMeetupDialog";
 import { MeetupCard } from "@/components/see/MeetupCard";
 import { useMode } from "@/components/see/mode";
 import { PersonAvatar } from "@/components/see/PersonAvatar";
 import { api } from "@/lib/api";
-import { FEED_SCOPES, FEED_SCOPE_LABEL, feedMeetupsQuery, initialsOf, MODE_LABEL, MODES, postsQuery, resolveAuthor, timeAgo, toAuthors, type Authors, type FeedScope, type Mode, type Post } from "@/lib/see";
+import { FEED_SCOPES, FEED_SCOPE_LABEL, feedMeetupsQuery, feedRecommendationsQuery, googleMapsUrl, initialsOf, MODE_LABEL, MODES, postsQuery, resolveAuthor, timeAgo, toAuthors, type Authors, type FeedRecommendation, type FeedScope, type Mode, type Post } from "@/lib/see";
 import { LIMITS } from "../../../shared/validation";
 import { cn } from "@/lib/utils";
 
@@ -31,13 +31,30 @@ type FeedTab = FeedScope | "meetups";
 
 function Feed() {
   const { mode } = useMode();
+  const qc = useQueryClient();
   const [tab, setTab] = useState<FeedTab>("in");
   const [meetupIntention, setMeetupIntention] = useState<Mode | "all">("all");
   const [createMeetupOpen, setCreateMeetupOpen] = useState(false);
+  const [meetupPrefill, setMeetupPrefill] = useState<MeetupPrefill | null>(null);
 
   const scope: FeedScope = tab === "out" ? "out" : "in";
   const posts = useInfiniteQuery({ ...postsQuery(mode, scope), enabled: tab !== "meetups" });
   const meetups = useQuery({ ...feedMeetupsQuery(meetupIntention, "Tbilisi"), enabled: tab === "meetups" });
+  const recommendations = useQuery({ ...feedRecommendationsQuery(meetupIntention, "Tbilisi"), enabled: tab === "meetups" });
+
+  const joinRecommended = useMutation({
+    mutationFn: (meetupId: string) => api(`/meetups/${meetupId}/rsvp`, { method: "POST", body: { status: "going" } }),
+    onSuccess: async () => {
+      await qc.invalidateQueries({ queryKey: ["meetups"] });
+      toast.success("Seat reserved!");
+    },
+    onError: (e) => toast.error(e instanceof Error ? e.message : "Could not join seat"),
+  });
+
+  const openHostModal = (prefill: MeetupPrefill | null = null) => {
+    setMeetupPrefill(prefill);
+    setCreateMeetupOpen(true);
+  };
 
   const pages = posts.data?.pages;
   const visible = useMemo(() => pages?.flatMap((p) => p.items) ?? [], [pages]);
@@ -104,7 +121,7 @@ function Feed() {
               )}
             </div>
             {tab === "meetups" ? (
-              <Button onClick={() => setCreateMeetupOpen(true)} className="h-11 rounded-[8px] px-3 sm:px-4">
+              <Button onClick={() => openHostModal(null)} className="h-11 rounded-[8px] px-3 sm:px-4">
                 <CalendarPlus strokeWidth={1.5} /><span>+ Create Meetup</span>
               </Button>
             ) : (
@@ -131,6 +148,83 @@ function Feed() {
               </button>
             ))}
           </div>
+
+          {recommendations.data && recommendations.data.length > 0 && (
+            <section aria-label="Recommended for You by SEEGuide" className="mb-5 rounded-3xl border border-border bg-tint/45 p-4">
+              <p className="flex items-center gap-1.5 text-xs font-semibold uppercase tracking-widest text-primary">
+                <Sparkle className="h-3.5 w-3.5" strokeWidth={1.75} /> Recommended for You by SEEGuide
+              </p>
+              <div className="mt-3 grid gap-3 sm:grid-cols-2">
+                {recommendations.data.map((rec: FeedRecommendation) => (
+                  <div key={rec.id} className="flex flex-col justify-between rounded-2xl border border-border bg-card p-3.5">
+                    <div>
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        <span className={cn("rounded-full px-2 py-0.5 text-[11px] font-semibold", rec.intention === "friendship" ? "bg-friend-tint text-friend" : "bg-collab-tint text-collab")}>
+                          {MODE_LABEL[rec.intention]}
+                        </span>
+                        <span className="rounded-full bg-tint px-2 py-0.5 text-[11px] font-semibold text-primary">
+                          {rec.kind === "join_table" ? `${rec.seats_left ?? 1} seats left` : "Partner Event"}
+                        </span>
+                      </div>
+                      <h3 className="mt-2 font-sans text-sm font-semibold">{rec.title}</h3>
+                      <p className="mt-1 flex items-center gap-1 text-xs text-muted-foreground">
+                        <MapPin className="h-3.5 w-3.5 shrink-0 text-primary" strokeWidth={1.75} />
+                        <span className="truncate">{rec.venue_name}{rec.district ? ` · ${rec.district}` : ""}</span>
+                      </p>
+                      <p className="mt-0.5 flex items-center gap-1 text-xs text-muted-foreground">
+                        <Calendar className="h-3.5 w-3.5 shrink-0" strokeWidth={1.75} />
+                        <span>{new Date(rec.starts_at).toLocaleString(undefined, { weekday: "short", month: "short", day: "numeric", hour: "2-digit", minute: "2-digit" })}</span>
+                      </p>
+                      <p className="mt-1.5 text-xs text-muted-foreground">{rec.why_it_fits}</p>
+                    </div>
+                    <div className="mt-3 flex flex-wrap items-center gap-1.5 pt-1">
+                      {rec.kind === "join_table" && rec.meetup_id ? (
+                        <Button
+                          size="sm"
+                          disabled={joinRecommended.isPending}
+                          onClick={() => joinRecommended.mutate(rec.meetup_id!)}
+                          className="h-8 rounded-full px-3.5 text-xs font-semibold"
+                        >
+                          {joinRecommended.isPending ? "Joining…" : "Join Seat"}
+                        </Button>
+                      ) : (
+                        <Button
+                          size="sm"
+                          onClick={() =>
+                            openHostModal({
+                              title: rec.title,
+                              description: rec.suggested_activity,
+                              intention: rec.intention,
+                              partner_id: rec.partner_id,
+                              venue_name: rec.venue_name,
+                              venue_address: rec.venue_address,
+                              district: rec.district,
+                              city: rec.city,
+                              starts_at: rec.starts_at,
+                              max_seats: rec.max_seats,
+                            })
+                          }
+                          className="h-8 rounded-full px-3.5 text-xs font-semibold"
+                        >
+                          Host a Table Here
+                        </Button>
+                      )}
+                      <a
+                        href={googleMapsUrl({ venue_name: rec.venue_name, venue_address: rec.venue_address, city: rec.city })}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="inline-flex h-8 items-center gap-1 rounded-full border border-border px-2.5 text-xs font-semibold hover:bg-muted"
+                      >
+                        <span>Maps</span>
+                        <ExternalLink className="h-3 w-3" strokeWidth={1.75} />
+                      </a>
+                    </div>
+                  </div>
+                ))}
+              </div>
+            </section>
+          )}
+
           <div className="space-y-4">
             {meetups.isPending && <p className="text-muted-foreground">Loading IRL meetups…</p>}
             {meetups.isError && <p className="text-destructive">Couldn't load meetups.</p>}
@@ -140,7 +234,7 @@ function Feed() {
             {meetups.isSuccess && meetups.data.items.length === 0 && (
               <div className="rounded-3xl border border-border bg-card p-6 text-center">
                 <p className="text-sm text-muted-foreground">No open IRL tables in Tbilisi right now.</p>
-                <Button onClick={() => setCreateMeetupOpen(true)} className="mt-4 h-10 rounded-full px-5 text-sm font-semibold">
+                <Button onClick={() => openHostModal(null)} className="mt-4 h-10 rounded-full px-5 text-sm font-semibold">
                   + Create Meetup
                 </Button>
               </div>
@@ -148,8 +242,12 @@ function Feed() {
           </div>
           <CreateMeetupDialog
             open={createMeetupOpen}
-            onOpenChange={setCreateMeetupOpen}
+            onOpenChange={(open) => {
+              setCreateMeetupOpen(open);
+              if (!open) setMeetupPrefill(null);
+            }}
             defaultIntention={meetupIntention === "all" ? mode : meetupIntention}
+            prefill={meetupPrefill}
           />
         </div>
       ) : (

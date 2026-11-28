@@ -67,6 +67,65 @@ const PERSONAS = [
   { id: P(7), name: "Elene Gordadze", initials: "EG", hue: 25 },
   { id: P(8), name: "Tornike Kvirikashvili", initials: "TK", hue: 45 },
 ];
+const DEMO_EVENTS = [
+  {
+    event_id: "evt-terminal-mvp-sprint",
+    title: "Startup Coffee & MVP Sprint",
+    partner_id: "partner-terminal",
+    venue_name: "Terminal Old Town Hub",
+    venue_address: "10 Lado Asatiani St, Tbilisi",
+    district: "Sololaki",
+    city: "Tbilisi",
+    intention: "collaboration",
+    tags: ["startups", "mvp", "tech", "ai", "coding", "product"],
+    activity_hint: "45-min founder sprint + coffee",
+    starts_at: new Date(Date.now() + 26 * 60 * 60 * 1000).toISOString(),
+    max_seats: 6,
+  },
+  {
+    event_id: "evt-stamba-design-critique",
+    title: "Design & Coffee Critique",
+    partner_id: "partner-stamba",
+    venue_name: "Stamba Roastery",
+    venue_address: "14 Merab Kostava St, Tbilisi",
+    district: "Vera",
+    city: "Tbilisi",
+    intention: "collaboration",
+    tags: ["design", "ui", "product", "creative", "coffee"],
+    activity_hint: "60-min portfolio & product feedback over espresso",
+    starts_at: new Date(Date.now() + 50 * 60 * 60 * 1000).toISOString(),
+    max_seats: 5,
+  },
+  {
+    event_id: "evt-kera-pottery",
+    title: "Beginner Wheel Pottery",
+    partner_id: "partner-kera-clay-studio",
+    venue_name: "Kera Clay Studio",
+    venue_address: "22 Barnovi St, Tbilisi",
+    district: "Vera",
+    city: "Tbilisi",
+    intention: "friendship",
+    tags: ["pottery", "art", "crafts", "creative"],
+    activity_hint: "90-min beginner wheel session + tea",
+    starts_at: new Date(Date.now() + 30 * 60 * 60 * 1000).toISOString(),
+    max_seats: 5,
+  },
+  {
+    event_id: "evt-meeple-boardgames",
+    title: "Board-Game Night",
+    partner_id: "partner-meeple-dice",
+    venue_name: "Meeple & Dice",
+    venue_address: "42 Irakli Abashidze St, Tbilisi",
+    district: "Vake",
+    city: "Tbilisi",
+    intention: "friendship",
+    tags: ["board games", "games", "strategy", "social"],
+    activity_hint: "2 rounds of Codenames / Catan with snacks",
+    starts_at: new Date(Date.now() + 54 * 60 * 60 * 1000).toISOString(),
+    max_seats: 6,
+  },
+];
+
 const DEMO_PARTNERS = [
   {
     partner_id: "partner-fabrika",
@@ -389,6 +448,67 @@ export function demoApi(path: string, method: string, body: unknown): unknown {
       space.persona_ids.forEach((pid, i) => db.votes.push({ game_id: g["id"], user_id: pid, choice: (i + game.options.length - 1) % game.options.length }));
       return done({ ok: true });
     }
+    if (parts[2] === "ai-meetup-suggestions" && method === "POST") {
+      const ev = DEMO_EVENTS.find((e) => e.intention === space.mode) ?? DEMO_EVENTS[0]!;
+      const partner = (space.recommended_partners ?? DEMO_PARTNERS)[0] ?? DEMO_PARTNERS[0]!;
+      const hooks = (db.me["interests"] as string[]).length ? (db.me["interests"] as string[]).slice(0, 2) : ["coffee", space.mode];
+      const suggestions = [
+        {
+          suggestion_type: "event",
+          partner_id: ev.partner_id,
+          event_id: ev.event_id,
+          title: ev.title,
+          intention: ev.intention,
+          city: ev.city,
+          venue_name: ev.venue_name,
+          venue_address: ev.venue_address,
+          district: ev.district,
+          suggested_starts_at: ev.starts_at,
+          max_seats: ev.max_seats,
+          why_it_fits: `Matches your Space's shared focus on ${hooks.join(" & ")} at ${ev.venue_name} in ${ev.district}.`,
+          suggested_activity: ev.activity_hint,
+          source: "smart_fallback",
+        },
+        {
+          suggestion_type: "venue",
+          partner_id: partner.partner_id,
+          event_id: null,
+          title: space.mode === "collaboration" ? `${partner.name} Builders Table` : `${partner.name} Coffee Circle`,
+          intention: space.mode,
+          city: partner.city,
+          venue_name: partner.name,
+          venue_address: partner.address,
+          district: partner.district,
+          suggested_starts_at: new Date(Date.now() + 36 * 60 * 60 * 1000).toISOString(),
+          max_seats: 6,
+          why_it_fits: `Curated ${partner.district} partner venue ideal for a 4–6 person ${space.mode} meetup.`,
+          suggested_activity: space.mode === "collaboration" ? "45-min founder sprint + coffee" : "Casual coffee & icebreaker table",
+          source: "smart_fallback",
+        },
+      ];
+      let postedId: string | null = null;
+      if (body && typeof body === "object" && (body as Row)["post_to_chat"] === true && suggestions[0]) {
+        postedId = uuid();
+        db.messages.push({
+          id: postedId,
+          space_id: id,
+          user_id: null,
+          kind: "guide",
+          body: `SEEGuide idea: ${suggestions[0].title} at ${suggestions[0].venue_name} (${suggestions[0].district}). ${suggestions[0].why_it_fits}`,
+          created_at: now(),
+        });
+      }
+      return done({
+        suggestions,
+        context: {
+          intention: space.mode,
+          shared_ground_pct: 89,
+          shared_hooks: hooks,
+          suggested_slots: [{ slot: "weekday_evening", starts_at: suggestions[1]!.suggested_starts_at }],
+        },
+        posted_message_id: postedId,
+      });
+    }
   }
 
   if (parts[0] === "games") {
@@ -409,7 +529,7 @@ export function demoApi(path: string, method: string, body: unknown): unknown {
     return { items };
   }
 
-  const formatMeetup = (m: Row) => {
+  const formatMeetup = (m: Row): Row => {
     const attendees = db.meetupAttendees.filter(
       (a) => a["meetup_id"] === m["id"] && (a["rsvp_status"] === "going" || a["rsvp_status"] === "checked_in"),
     );
@@ -429,14 +549,65 @@ export function demoApi(path: string, method: string, body: unknown): unknown {
 
   if (parts[0] === "meetups") {
     const id = parts[1];
+    if (id === "ai-recommendations" && method === "GET") {
+      const intention = query.get("intention");
+      const allowed = intention ? [intention] : (db.me["intentions"] as string[]).length ? (db.me["intentions"] as string[]) : ["friendship", "collaboration"];
+      const open = db.meetups
+        .filter((m) => m["space_id"] === null && m["status"] === "scheduled" && allowed.includes(m["intention"]))
+        .map(formatMeetup)
+        .find((m) => m.seats_left > 0 && m.my_rsvp !== "going");
+      const recs: Row[] = [];
+      if (open) {
+        recs.push({
+          id: `join:${open.id}`,
+          kind: "join_table",
+          meetup_id: open.id,
+          event_id: null,
+          partner_id: open.partner_id ?? null,
+          title: open.title,
+          intention: open.intention,
+          city: open.city,
+          district: open.district ?? null,
+          venue_name: open.venue_name,
+          venue_address: open.venue_address ?? null,
+          starts_at: open.starts_at,
+          max_seats: open.max_seats,
+          attendee_count: open.attendee_count,
+          seats_left: open.seats_left,
+          why_it_fits: `Open ${open.max_seats}-seat table in ${open.district ?? open.city} with ${open.seats_left} seats left.`,
+          suggested_activity: open.description || `Join ${open.attendee_count} others at ${open.venue_name}`,
+        });
+      }
+      for (const ev of DEMO_EVENTS.filter((e) => allowed.includes(e.intention))) {
+        if (recs.length >= 2) break;
+        recs.push({
+          id: `event:${ev.event_id}`,
+          kind: "host_event",
+          meetup_id: null,
+          event_id: ev.event_id,
+          partner_id: ev.partner_id,
+          title: ev.title,
+          intention: ev.intention,
+          city: ev.city,
+          district: ev.district,
+          venue_name: ev.venue_name,
+          venue_address: ev.venue_address,
+          starts_at: ev.starts_at,
+          max_seats: ev.max_seats,
+          why_it_fits: `Curated Tbilisi spot in ${ev.district} for a 4–${ev.max_seats} person table.`,
+          suggested_activity: ev.activity_hint,
+        });
+      }
+      return { items: recs };
+    }
     if (!id && method === "GET") {
       const spaceId = query.get("spaceId");
       const scope = query.get("scope") ?? (spaceId ? "space" : "feed");
       const intention = query.get("intention");
       const city = query.get("city");
       if (scope === "space") {
-        if (!spaceId) fail(404, "not found");
-        member(spaceId);
+        const sid = spaceId ?? fail(404, "not found");
+        member(sid);
       }
       const items = db.meetups
         .filter((m) =>

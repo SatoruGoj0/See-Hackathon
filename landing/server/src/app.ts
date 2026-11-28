@@ -29,7 +29,8 @@ import {
   type Result,
 } from "../../shared/validation.ts";
 import { createChatClient, createMatchingClient } from "./clients.ts";
-import type { ChatServiceConfig, RemoteServiceConfig } from "./config.ts";
+import { createConcierge } from "./concierge.ts";
+import type { ChatServiceConfig, LlmConfig, RemoteServiceConfig } from "./config.ts";
 import { createDb, type EmailTokenPurpose } from "./db.ts";
 import { logMailer, resetPasswordMessage, verifyEmailMessage, type Mailer } from "./email.ts";
 import { createInternalRoutes } from "./internal.ts";
@@ -50,7 +51,8 @@ export type AppConfig = {
   internalApiKey?: string | null;
   matching?: RemoteServiceConfig;
   chat?: ChatServiceConfig;
-  /** Lets tests replace external HTTP calls (Google OAuth, Matching, Chat). */
+  llm?: LlmConfig;
+  /** Lets tests replace external HTTP calls (Google OAuth, Matching, Chat, LLM). */
   fetch?: typeof fetch;
 };
 
@@ -86,6 +88,10 @@ export function createApp(cfg: AppConfig) {
   const matching = createMatchingClient(cfg.matching ?? { url: null, apiKey: null, timeoutMs: 5_000 }, http);
   const chat = createChatClient(
     cfg.chat ?? { url: null, wsUrl: null, apiKey: null, timeoutMs: 5_000, proxyMessages: false },
+    http,
+  );
+  const concierge = createConcierge(
+    cfg.llm ?? { provider: null, apiKey: null, model: "gpt-4o-mini", baseUrl: null, timeoutMs: 3_200 },
     http,
   );
 
@@ -146,7 +152,7 @@ export function createApp(cfg: AppConfig) {
     const parts = c.req.path.split("/");
     const i = parts.findIndex((p) => p === "posts" || p === "spaces" || p === "games" || p === "meetups");
     const id = i >= 0 ? parts[i + 1] : undefined;
-    if (id && !UUID_RE.test(id)) return c.json({ error: "not found" }, 404);
+    if (id && id !== "ai-recommendations" && !UUID_RE.test(id)) return c.json({ error: "not found" }, 404);
     return next();
   });
 
@@ -617,13 +623,86 @@ export function createApp(cfg: AppConfig) {
     return c.json({ ok: true });
   });
 
+  // ---------- SEEGuide AI Concierge ----------
+  app.post("/spaces/:id/ai-meetup-suggestions", async (c) => {
+    const spaceId = c.req.param("id");
+    if (!(await db.isSpaceMember(spaceId, uid(c)))) return notFound(c);
+    const spaceData = await db.getSpaceWithMembers(spaceId);
+    if (!spaceData) return notFound(c);
+
+    const city = spaceData.space.city ?? "Tbilisi";
+    const [spaceDetail, cityPartners, tbilisiEvents, members] = await Promise.all([
+      matching.getSpaceDetail(spaceId).catch(() => null),
+      matching.getPartners(city).catch(() => []),
+      db.listTbilisiEvents({ city }),
+      db.getUsersByIds(spaceData.memberIds),
+    ]);
+
+    const result = await concierge.suggestSpaceMeetups({
+      space: spaceData.space,
+      spaceDetail,
+      cityPartners,
+      tbilisiEvents,
+      members,
+    });
+
+    const b = (await body(c)) as { post_to_chat?: unknown };
+    let postedMessageId: string | null = null;
+    if (b?.post_to_chat === true && result.suggestions[0]) {
+      const top = result.suggestions[0];
+      const msg = await db.createMessage({
+        spaceId,
+        userId: null,
+        kind: "guide",
+        body: `SEEGuide idea: ${top.title} at ${top.venue_name} (${top.district}). ${top.why_it_fits}`,
+      });
+      postedMessageId = msg.id;
+      if (chat.isConfigured) {
+        void chat.publishMessage(spaceId, msg).catch(() => {});
+      }
+    }
+
+    return c.json({ ...result, posted_message_id: postedMessageId });
+  });
+
+  app.get("/meetups/ai-recommendations", async (c) => {
+    const me = await db.getUserById(uid(c));
+    if (!me) return c.json({ error: "unauthorized" }, 401);
+    const intentionRaw = c.req.query("intention");
+    if (intentionRaw && !isMode(intentionRaw)) return c.json({ error: "bad intention" }, 400);
+    const city = cleanText(c.req.query("city"), LIMITS.city) || "Tbilisi";
+
+    const [feedMeetups, tbilisiEvents] = await Promise.all([
+      db.listMeetups({
+        userId: uid(c),
+        scope: "feed",
+        intention: intentionRaw && isMode(intentionRaw) ? intentionRaw : null,
+        city,
+      }),
+      db.listTbilisiEvents({
+        intention: intentionRaw && isMode(intentionRaw) ? intentionRaw : null,
+        city,
+      }),
+    ]);
+
+    const items = concierge.recommendForUser({
+      user: me,
+      intentionFilter: intentionRaw && isMode(intentionRaw) ? intentionRaw : null,
+      openMeetups: feedMeetups.items,
+      tbilisiEvents,
+    });
+
+    return c.json({ items });
+  });
+
   // ---------- Partners & Meetups ----------
   app.get("/partners", async (c) => {
     const city = cleanText(c.req.query("city"), LIMITS.city) || "Tbilisi";
     const intentionRaw = c.req.query("intention");
     if (intentionRaw && !isMode(intentionRaw)) return c.json({ error: "bad intention" }, 400);
+    const intention = intentionRaw && isMode(intentionRaw) ? intentionRaw : null;
     const all = await matching.getPartners(city);
-    const items = intentionRaw ? all.filter((p) => p.supported_intentions?.includes(intentionRaw)) : all;
+    const items = intention ? all.filter((p) => p.supported_intentions?.includes(intention)) : all;
     return c.json({ items });
   });
 

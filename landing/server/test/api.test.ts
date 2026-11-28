@@ -7,6 +7,7 @@ import { randomBytes, randomUUID } from "node:crypto";
 import { after, before, describe, it } from "node:test";
 import pg from "pg";
 import { createApp, hashToken } from "../src/app.ts";
+import { computeOverlappingTimeSlots, validateGroundedSuggestions } from "../src/concierge.ts";
 import { loadConfig } from "../src/config.ts";
 import { createDb } from "../src/db.ts";
 import type { Email } from "../src/email.ts";
@@ -581,5 +582,239 @@ describe("SEE API", { skip: !DB && "set TEST_DATABASE_URL to run API tests" }, (
     assert.equal((await u2.req(`/meetups/${sm.json.meetup.id}/rsvp`, { method: "POST", body: { status: "going" } })).status, 200);
     assert.equal((await u2.req(`/meetups/${sm.json.meetup.id}/checkin`, { method: "POST" })).status, 200);
     assert.equal((await u3.req(`/meetups?scope=space&spaceId=${spaceId}`)).status, 404, "non-members cannot read Space meetups");
+  });
+
+  it("grounds AI meetup suggestions (rejecting hallucinations), supports mocked LLM + smart fallback, and schedules 1-click meetups", async () => {
+    // 1. Unit test: overlapping slots + strict grounding filter
+    const slots = computeOverlappingTimeSlots([
+      { user_id: "u1", name: "A", intention: "collaboration", availability_slots: ["weekday_evening", "weekend_afternoon"] },
+      { user_id: "u2", name: "B", intention: "collaboration", availability_slots: ["weekend_afternoon"] },
+    ]);
+    assert.equal(slots[0]?.slot, "weekend_afternoon");
+
+    const partnerMap = new Map([
+      [
+        "p-terminal",
+        {
+          partner_id: "p-terminal",
+          name: "Terminal Old Town Hub",
+          partner_type: "meeting" as const,
+          city: "Tbilisi",
+          district: "Sololaki",
+          tags: ["startups"],
+          supported_intentions: ["collaboration" as const],
+          min_group_size: 4,
+          max_group_size: 6,
+          price_tier: "moderate" as const,
+          is_pilot_partner: true,
+          address: "10 Lado Asatiani St, Tbilisi",
+        },
+      ],
+    ]);
+    const eventMap = new Map();
+    const groundedOnly = validateGroundedSuggestions(
+      {
+        suggestions: [
+          {
+            suggestion_type: "venue",
+            partner_id: "hallucinated-place",
+            venue_name: "Fake Cafe",
+            venue_address: "Nowhere",
+            district: "Mars",
+            why_it_fits: "Fake",
+          },
+          {
+            suggestion_type: "venue",
+            partner_id: "p-terminal",
+            title: "Sololaki Builders Sprint",
+            venue_name: "LLM tried to alter name",
+            venue_address: "LLM tried to alter address",
+            district: "Wrong",
+            why_it_fits: "Great fit for your startup sprint in Sololaki.",
+            suggested_activity: "45-min founder sprint + coffee",
+          },
+        ],
+      },
+      partnerMap,
+      eventMap,
+      "collaboration",
+      slots,
+    );
+    assert.equal(groundedOnly.length, 1);
+    assert.equal(groundedOnly[0]!.venue_name, "Terminal Old Town Hub", "verified venue name overwrites LLM text");
+    assert.equal(groundedOnly[0]!.venue_address, "10 Lado Asatiani St, Tbilisi");
+    assert.equal(groundedOnly[0]!.source, "ai");
+
+    // 2. Integration test: mocked Matching Engine + mocked OpenAI LLM + 1-click POST /api/meetups
+    const spaceId = randomUUID();
+    const u1Id = randomUUID();
+    const u2Id = randomUUID();
+    await pool.query(`INSERT INTO users (id, google_sub, display_name, interests, intentions, onboarded, birth_date) VALUES ($1,$2,$3,$4,$5,true,$6)`, [
+      u1Id,
+      `sub-${u1Id}`,
+      "Nino",
+      ["startups", "ai"],
+      ["collaboration"],
+      ADULT,
+    ]);
+    await pool.query(`INSERT INTO users (id, google_sub, display_name, interests, intentions, onboarded, birth_date) VALUES ($1,$2,$3,$4,$5,true,$6)`, [
+      u2Id,
+      `sub-${u2Id}`,
+      "Davit",
+      ["coding", "startups"],
+      ["collaboration"],
+      ADULT,
+    ]);
+    await pool.query(`INSERT INTO spaces (id, name, mode, city) VALUES ($1,$2,$3,$4)`, [
+      spaceId,
+      "Tbilisi Founders",
+      "collaboration",
+      "Tbilisi",
+    ]);
+    await pool.query(`INSERT INTO space_members (space_id, user_id) VALUES ($1,$2), ($1,$3)`, [spaceId, u1Id, u2Id]);
+    const tok1 = randomBytes(32).toString("hex");
+    await pool.query(`INSERT INTO sessions (token, user_id, expires_at) VALUES ($1,$2, now() + interval '1 day')`, [hashToken(tok1), u1Id]);
+
+    const aiFetch: typeof fetch = async (input) => {
+      const url = String(input);
+      if (url.includes(`/api/v1/spaces/${spaceId}`)) {
+        return Response.json({
+          space_id: spaceId,
+          intention: "collaboration",
+          city: "Tbilisi",
+          member_ids: [u1Id, u2Id],
+          shared_ground_pct: 92,
+          why_together_cards: [{ title: "Startup builders in Vera & Sololaki" }],
+          seeguide_context: { shared_hooks: ["startups", "ai"] },
+          recommended_partners: [
+            {
+              partner_id: "p-stamba-roastery",
+              name: "Stamba Roastery",
+              partner_type: "meeting",
+              city: "Tbilisi",
+              district: "Vera",
+              tags: ["coffee", "startups"],
+              supported_intentions: ["collaboration"],
+              min_group_size: 4,
+              max_group_size: 6,
+              price_tier: "moderate",
+              is_pilot_partner: true,
+              address: "14 Merab Kostava St, Tbilisi",
+            },
+          ],
+          member_profiles: [
+            { user_id: u1Id, name: "Nino", intention: "collaboration", district: "Vera", availability_slots: ["weekday_evening"] },
+            { user_id: u2Id, name: "Davit", intention: "collaboration", district: "Sololaki", availability_slots: ["weekday_evening"] },
+          ],
+        });
+      }
+      if (url.includes("/api/v1/partners")) return Response.json([]);
+      if (url.includes("/chat/completions")) {
+        return Response.json({
+          choices: [
+            {
+              message: {
+                content: JSON.stringify({
+                  suggestions: [
+                    {
+                      suggestion_type: "venue",
+                      partner_id: "p-stamba-roastery",
+                      title: "Vera Founders Espresso Sprint",
+                      why_it_fits: "Nino and Davit share startups & AI interests near Vera.",
+                      suggested_activity: "45-min founder sprint + coffee",
+                    },
+                    {
+                      suggestion_type: "event",
+                      event_id: "evt-terminal-mvp-sprint",
+                      title: "Startup Coffee & MVP Sprint",
+                      why_it_fits: "Fits your shared AI MVP goals in Sololaki.",
+                      suggested_activity: "45-min founder sprint + coffee",
+                    },
+                    {
+                      suggestion_type: "venue",
+                      partner_id: "non-existent-hallucination",
+                      title: "Should Be Dropped",
+                    },
+                  ],
+                }),
+              },
+            },
+          ],
+        });
+      }
+      return Response.json({});
+    };
+
+    const aiApp = createApp({
+      pool,
+      appUrl: APP_URL,
+      matching: { url: "http://matching.internal:8000", apiKey: null, timeoutMs: 2000 },
+      llm: { provider: "openai", apiKey: "test-key", model: "gpt-4o-mini", baseUrl: null, timeoutMs: 2000 },
+      fetch: aiFetch,
+    });
+
+    const aiRes = await aiApp.request(`/api/spaces/${spaceId}/ai-meetup-suggestions`, {
+      method: "POST",
+      headers: { cookie: `see_session=${tok1}`, "content-type": "application/json" },
+      body: JSON.stringify({ post_to_chat: true }),
+    });
+    assert.equal(aiRes.status, 200);
+    const aiJson = (await aiRes.json()) as any;
+    assert.equal(aiJson.suggestions.length, 2, "hallucinated 3rd item dropped");
+    assert.equal(aiJson.suggestions[0].source, "ai");
+    assert.equal(aiJson.suggestions[0].venue_name, "Stamba Roastery");
+    assert.equal(aiJson.suggestions[1].event_id, "evt-terminal-mvp-sprint");
+    assert.ok(aiJson.posted_message_id, "top suggestion posted as SEEGuide chat message");
+
+    // 1-click schedule the AI suggestion via POST /api/meetups
+    const pick = aiJson.suggestions[0];
+    const schedRes = await aiApp.request("/api/meetups", {
+      method: "POST",
+      headers: { cookie: `see_session=${tok1}`, "content-type": "application/json" },
+      body: JSON.stringify({
+        space_id: spaceId,
+        title: pick.title,
+        description: pick.suggested_activity,
+        intention: pick.intention,
+        city: pick.city,
+        district: pick.district,
+        partner_id: pick.partner_id,
+        venue_name: pick.venue_name,
+        venue_address: pick.venue_address,
+        starts_at: pick.suggested_starts_at,
+        max_seats: pick.max_seats,
+      }),
+    });
+    assert.equal(schedRes.status, 201);
+
+    // 3. Deterministic smart_fallback when no LLM key OR when LLM errors
+    const errFallbackApp = createApp({
+      pool,
+      appUrl: APP_URL,
+      matching: { url: "http://matching.internal:8000", apiKey: null, timeoutMs: 2000 },
+      llm: { provider: "openai", apiKey: "test-key", model: "gpt-4o-mini", baseUrl: null, timeoutMs: 2000 },
+      fetch: async (input) => {
+        if (String(input).includes("/chat/completions")) return new Response("error", { status: 500 });
+        return aiFetch(input);
+      },
+    });
+    const fbRes = await errFallbackApp.request(`/api/spaces/${spaceId}/ai-meetup-suggestions`, {
+      method: "POST",
+      headers: { cookie: `see_session=${tok1}`, "content-type": "application/json" },
+      body: JSON.stringify({}),
+    });
+    assert.equal(fbRes.status, 200);
+    const fbJson = (await fbRes.json()) as any;
+    assert.ok(fbJson.suggestions.length >= 2);
+    assert.ok(fbJson.suggestions.every((s: any) => s.source === "smart_fallback"));
+
+    // 4. Feed AI recommendations endpoint
+    const recRes = await errFallbackApp.request("/api/meetups/ai-recommendations?city=Tbilisi", {
+      headers: { cookie: `see_session=${tok1}` },
+    });
+    assert.equal(recRes.status, 200);
+    const recJson = (await recRes.json()) as { items: any[] };
+    assert.equal(recJson.items.length, 2);
+    assert.ok(recJson.items.every((r) => r.intention === "collaboration"));
   });
 });

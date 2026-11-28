@@ -31,6 +31,7 @@ const app = createApp({
   internalApiKey: config.internalApiKey,
   matching: config.matching,
   chat: config.chat,
+  llm: config.llm,
 });
 
 const server = serve({ fetch: app.fetch, port: config.port, hostname: config.host });

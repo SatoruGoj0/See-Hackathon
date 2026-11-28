@@ -106,6 +106,54 @@ export type Meetup = {
 
 export type MeetupsResponse = { items: Meetup[]; authors: AuthorRow[] };
 
+export type MeetupSuggestion = {
+  suggestion_type: "venue" | "event";
+  partner_id: string;
+  event_id: string | null;
+  title: string;
+  intention: Mode;
+  city: string;
+  venue_name: string;
+  venue_address: string;
+  district: string;
+  suggested_starts_at: string;
+  max_seats: number;
+  why_it_fits: string;
+  suggested_activity: string;
+  source: "ai" | "smart_fallback";
+};
+
+export type SpaceAiSuggestionsResponse = {
+  suggestions: MeetupSuggestion[];
+  context: {
+    intention: Mode;
+    shared_ground_pct: number | null;
+    shared_hooks: string[];
+    suggested_slots: { slot: string; starts_at: string }[];
+  };
+  posted_message_id: string | null;
+};
+
+export type FeedRecommendation = {
+  id: string;
+  kind: "join_table" | "host_event";
+  meetup_id: string | null;
+  event_id: string | null;
+  partner_id: string | null;
+  title: string;
+  intention: Mode;
+  city: string;
+  district: string | null;
+  venue_name: string;
+  venue_address: string | null;
+  starts_at: string;
+  max_seats: number;
+  attendee_count?: number;
+  seats_left?: number;
+  why_it_fits: string;
+  suggested_activity: string;
+};
+
 export type PostsPage = { items: Post[]; authors: AuthorRow[]; next: string | null };
 export type MessagesPage = { items: Message[]; authors: AuthorRow[]; hasMore: boolean };
 
@@ -182,6 +230,17 @@ export const spaceMeetupsQuery = (spaceId: string) =>
     queryFn: async () => {
       const r = await api<MeetupsResponse>(`/meetups?scope=space&spaceId=${encodeURIComponent(spaceId)}`);
       return { items: r.items, authors: toAuthors(r.authors) };
+    },
+  });
+
+export const feedRecommendationsQuery = (intention: Mode | "all" = "all", city = "Tbilisi") =>
+  queryOptions({
+    queryKey: ["meetups", "ai-recommendations", intention, city],
+    queryFn: async () => {
+      const params = new URLSearchParams({ city });
+      if (intention !== "all") params.set("intention", intention);
+      const r = await api<{ items: FeedRecommendation[] }>(`/meetups/ai-recommendations?${params}`);
+      return r.items;
     },
   });
 
