@@ -1,0 +1,7 @@
+<?xml version='1.0' encoding='utf-8'?>
+<resources>
+    <string name="app_name">SEE</string>
+    <string name="title_activity_main">SEE</string>
+    <string name="package_name">com.getseeapp.see</string>
+    <string name="custom_url_scheme">com.getseeapp.see</string>
+</resources>
