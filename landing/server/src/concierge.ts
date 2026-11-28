@@ -294,6 +294,15 @@ function normalizeLangCode(raw: unknown): string {
   return v.slice(0, 8);
 }
 
+function parseJsonText(rawText: string): unknown {
+  const cleaned = rawText
+    .trim()
+    .replace(/^```(?:json)?\s*/i, "")
+    .replace(/\s*```$/i, "")
+    .trim();
+  return JSON.parse(cleaned);
+}
+
 async function callLlmJson(
   llm: LlmConfig,
   http: typeof fetch,
@@ -323,32 +332,45 @@ async function callLlmJson(
       }),
       signal: AbortSignal.timeout(timeout),
     });
-    if (!res.ok) throw new Error(`OpenAI HTTP ${res.status}`);
+    if (!res.ok) {
+      const errBody = await res.text().catch(() => "");
+      throw new Error(`OpenAI HTTP ${res.status}${errBody ? `: ${errBody.slice(0, 200)}` : ""}`);
+    }
     const data = (await res.json()) as { choices?: { message?: { content?: string } }[] };
     const text = data.choices?.[0]?.message?.content;
     if (!text) throw new Error("Empty OpenAI response");
-    return JSON.parse(text);
+    return parseJsonText(text);
   }
 
-  // Gemini REST generateContent
-  const url = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(llm.model)}:generateContent?key=${encodeURIComponent(llm.apiKey)}`;
-  const res = await http(url, {
-    method: "POST",
-    headers: { "content-type": "application/json" },
-    body: JSON.stringify({
-      contents: [{ role: "user", parts: [{ text: `${systemPrompt}\n\nInput JSON:\n${JSON.stringify(userPayload)}` }] }],
-      generationConfig: {
-        temperature: 0.4,
-        responseMimeType: "application/json",
-      },
-    }),
-    signal: AbortSignal.timeout(timeout),
-  });
-  if (!res.ok) throw new Error(`Gemini HTTP ${res.status}`);
+  // Gemini REST generateContent (falls back once to gemini-2.5-flash if a legacy 2.0 model returns 404)
+  const callGemini = async (model: string) => {
+    const url = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent?key=${encodeURIComponent(llm.apiKey!)}`;
+    return http(url, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({
+        contents: [{ role: "user", parts: [{ text: `${systemPrompt}\n\nInput JSON:\n${JSON.stringify(userPayload)}` }] }],
+        generationConfig: {
+          temperature: 0.4,
+          responseMimeType: "application/json",
+        },
+      }),
+      signal: AbortSignal.timeout(timeout),
+    });
+  };
+
+  let res = await callGemini(llm.model);
+  if (res.status === 404 && llm.model !== "gemini-2.5-flash") {
+    res = await callGemini("gemini-2.5-flash");
+  }
+  if (!res.ok) {
+    const errBody = await res.text().catch(() => "");
+    throw new Error(`Gemini HTTP ${res.status}${errBody ? `: ${errBody.slice(0, 200)}` : ""}`);
+  }
   const data = (await res.json()) as { candidates?: { content?: { parts?: { text?: string }[] } }[] };
   const text = data.candidates?.[0]?.content?.parts?.[0]?.text;
   if (!text) throw new Error("Empty Gemini response");
-  return JSON.parse(text);
+  return parseJsonText(text);
 }
 
 /**

@@ -4,44 +4,67 @@ import { cleanText, isMode, LIMITS, normalizeIntentions, parseLimit, type Mode }
 import type { ChatClient, MatchingClient, MatchSpaceProposal } from "./clients.ts";
 import type { Db } from "./db.ts";
 
+async function markProposalMembersInSpace(
+  deps: { db: Db; matching?: MatchingClient },
+  memberIds: string[],
+  mode: Mode,
+) {
+  if (!deps.matching?.isConfigured || memberIds.length === 0) return;
+  const users = await deps.db.getUsersByIds(memberIds);
+  await Promise.allSettled(
+    users.map((u) => deps.matching!.upsertUser(u, mode, "in_space")),
+  );
+}
+
 /**
- * Persists Matching Engine Space proposals into Postgres (deduplicating by `external_room_id`)
- * and notifies the Chat VPS for each newly created Space.
+ * Persists Matching Engine Space proposals into Postgres (deduplicating by `external_room_id`
+ * and by exact/subset member set) and notifies the Chat VPS for each newly created Space.
  */
 export async function persistSpaceProposals(
-  deps: { db: Db; chat: ChatClient },
+  deps: { db: Db; chat: ChatClient; matching?: MatchingClient },
   proposals: MatchSpaceProposal[],
 ) {
-  const createdSpaces: any[] = [];
+  const resultSpaces: any[] = [];
   for (const proposal of proposals) {
     if (!proposal.name || !isMode(proposal.mode) || !Array.isArray(proposal.memberIds)) continue;
+    const sortedMemberIds = [...new Set(proposal.memberIds.filter(Boolean))].sort();
+
     if (proposal.matchingSpaceId) {
-      const existing = await deps.db.getSpaceByExternalRoomId(proposal.matchingSpaceId);
-      if (existing) {
-        createdSpaces.push(existing);
+      const existingByRoom = await deps.db.getSpaceByExternalRoomId(proposal.matchingSpaceId);
+      if (existingByRoom) {
+        await markProposalMembersInSpace(deps, sortedMemberIds, proposal.mode);
+        resultSpaces.push(existingByRoom);
         continue;
       }
     }
+
+    const existingByMembers = await deps.db.findSpaceByMemberSet(sortedMemberIds, proposal.mode);
+    if (existingByMembers) {
+      await markProposalMembersInSpace(deps, sortedMemberIds, proposal.mode);
+      resultSpaces.push(existingByMembers);
+      continue;
+    }
+
     const created = await deps.db.createSpace({
       name: cleanText(proposal.name, 120) || "SEE Space",
       mode: proposal.mode,
       description: cleanText(proposal.description, 500),
       city: cleanText(proposal.city, LIMITS.city) || null,
-      memberIds: proposal.memberIds,
+      memberIds: sortedMemberIds,
       matchScore: proposal.matchScore ?? null,
       matchReasons: proposal.matchReasons ?? [],
       recommendedPartners: proposal.recommendedPartners ?? [],
       externalRoomId: proposal.matchingSpaceId ?? null,
       welcomeMessage: proposal.welcomeMessage ?? null,
     });
-    createdSpaces.push(created.space);
+    resultSpaces.push(created.space);
     await deps.chat
       .syncSpace({ id: created.space.id, name: created.space.name, mode: created.space.mode }, created.addedMemberIds)
       .catch((err) => {
         console.warn("Chat syncSpace failed:", err instanceof Error ? err.message : err);
       });
   }
-  return createdSpaces;
+  return resultSpaces;
 }
 
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -165,7 +188,7 @@ export function createInternalRoutes(deps: InternalDeps) {
         });
         if (!matchRes.ok || matchRes.data.spaces.length === 0) continue;
         const persisted = await persistSpaceProposals(
-          { db: deps.db, chat: deps.chat },
+          { db: deps.db, chat: deps.chat, matching: deps.matching },
           matchRes.data.spaces,
         );
         createdSpaces.push(...persisted);

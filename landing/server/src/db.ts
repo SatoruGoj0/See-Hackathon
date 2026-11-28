@@ -589,6 +589,156 @@ export function createDb(pool: pg.Pool) {
   }
 
   /**
+   * Lists active non-demo group Spaces in `(city, mode)` that currently have `< 6` members,
+   * along with their member IDs, aggregated member interests, and exited user IDs.
+   */
+  async function listOpenSpacesForMatching(opts: { city: string; mode: Mode }) {
+    const { rows } = await q<{
+      space: any;
+      member_ids: string[];
+      member_interests: string[];
+      exited_user_ids: string[];
+    }>(
+      `SELECT to_jsonb(s.*) AS space,
+              COALESCE(
+                (SELECT array_agg(sm.user_id ORDER BY sm.joined_at)
+                 FROM space_members sm
+                 WHERE sm.space_id = s.id),
+                ARRAY[]::uuid[]
+              ) AS member_ids,
+              COALESCE(
+                (SELECT array_agg(DISTINCT lower(trim(i)))
+                 FROM space_members sm
+                 JOIN users u ON u.id = sm.user_id
+                 CROSS JOIN LATERAL unnest(u.interests) AS i
+                 WHERE sm.space_id = s.id AND trim(i) <> ''),
+                ARRAY[]::text[]
+              ) AS member_interests,
+              COALESCE(
+                (SELECT array_agg(se.user_id)
+                 FROM space_exits se
+                 WHERE se.space_id = s.id),
+                ARRAY[]::uuid[]
+              ) AS exited_user_ids
+       FROM spaces s
+       WHERE NOT s.is_demo
+         AND COALESCE(s.kind, 'group') = 'group'
+         AND COALESCE(s.status, 'active') = 'active'
+         AND s.mode = $1
+         AND lower(COALESCE(s.city, 'Tbilisi')) = lower($2)
+         AND (SELECT count(*) FROM space_members sm WHERE sm.space_id = s.id) < LEAST(COALESCE(s.max_members, 6), 6)
+       ORDER BY (SELECT count(*) FROM space_members sm WHERE sm.space_id = s.id) DESC, s.created_at ASC`,
+      [opts.mode, opts.city || "Tbilisi"],
+    );
+    return rows.map((r) => ({
+      space: r.space,
+      memberIds: (r.member_ids ?? []).map(String),
+      memberInterests: r.member_interests ?? [],
+      exitedUserIds: (r.exited_user_ids ?? []).map(String),
+    }));
+  }
+
+  /**
+   * Checks whether an active non-demo group Space already contains all of `memberIds`
+   * (exact set match or superset across either mode when no new member is present).
+   */
+  async function findSpaceByMemberSet(memberIds: string[], mode?: Mode) {
+    const uniqueIds = [...new Set(memberIds.filter((id) => UUID_RE.test(id)))].sort();
+    if (uniqueIds.length === 0) return null;
+
+    const { rows } = await q(
+      `SELECT s.*,
+              (SELECT count(*)::int FROM space_members sm WHERE sm.space_id = s.id) AS member_count
+       FROM spaces s
+       WHERE NOT s.is_demo
+         AND COALESCE(s.kind, 'group') = 'group'
+         AND COALESCE(s.status, 'active') = 'active'
+         AND NOT EXISTS (
+           SELECT 1 FROM unnest($1::uuid[]) AS req_uid
+           WHERE NOT EXISTS (
+             SELECT 1 FROM space_members sm
+             WHERE sm.space_id = s.id AND sm.user_id = req_uid
+           )
+         )
+       ORDER BY
+         ((SELECT count(*) FROM space_members sm WHERE sm.space_id = s.id) = cardinality($1::uuid[])) DESC,
+         (CASE WHEN $2::text IS NOT NULL AND s.mode = $2 THEN 0 ELSE 1 END) ASC,
+         s.created_at ASC
+       LIMIT 1`,
+      [uniqueIds, mode ?? null],
+    );
+    return rows[0] ?? null;
+  }
+
+  /** Lists active non-demo group Spaces for `userId` in `(city, mode)` along with their member IDs. */
+  async function listUserSpacesInCityMode(userId: string, city: string, mode: Mode) {
+    const { rows } = await q<{ space: any; member_ids: string[] }>(
+      `SELECT to_jsonb(s.*) AS space,
+              COALESCE(
+                (SELECT array_agg(sm2.user_id ORDER BY sm2.joined_at)
+                 FROM space_members sm2
+                 WHERE sm2.space_id = s.id),
+                ARRAY[]::uuid[]
+              ) AS member_ids
+       FROM spaces s
+       JOIN space_members sm ON sm.space_id = s.id AND sm.user_id = $1
+       WHERE NOT s.is_demo
+         AND COALESCE(s.kind, 'group') = 'group'
+         AND COALESCE(s.status, 'active') = 'active'
+         AND s.mode = $2
+         AND lower(COALESCE(s.city, 'Tbilisi')) = lower($3)
+       ORDER BY s.created_at ASC`,
+      [userId, mode, city || "Tbilisi"],
+    );
+    return rows.map((r) => ({
+      space: r.space,
+      memberIds: (r.member_ids ?? []).map(String),
+    }));
+  }
+
+  /**
+   * Returns true if there is at least one onboarded user in `(city, mode)` outside `excludeUserIds`
+   * who is not yet in any active group Space for `mode`.
+   */
+  async function hasUnmatchedUsersInCityMode(opts: {
+    city: string;
+    mode: Mode;
+    excludeUserIds: string[];
+    connectInternationally?: boolean;
+  }): Promise<boolean> {
+    const excluded = [...new Set(opts.excludeUserIds.filter((id) => UUID_RE.test(id)))];
+    const { rows } = await q<{ found: boolean }>(
+      `SELECT EXISTS (
+         SELECT 1
+         FROM users u
+         WHERE u.onboarded = true
+           AND NOT (u.id = ANY($1::uuid[]))
+           AND (
+             $2 = ANY(u.intentions)
+             OR (cardinality(u.intentions) = 0 AND $2 = 'friendship')
+           )
+           AND (
+             $4::boolean = true
+             OR u.connect_internationally = true
+             OR lower(COALESCE(u.city, 'Tbilisi')) = lower($3)
+           )
+           AND NOT EXISTS (
+             SELECT 1
+             FROM space_members sm
+             JOIN spaces s ON s.id = sm.space_id
+             WHERE sm.user_id = u.id
+               AND NOT s.is_demo
+               AND COALESCE(s.kind, 'group') = 'group'
+               AND COALESCE(s.status, 'active') = 'active'
+               AND s.mode = $2
+           )
+       ) AS found`,
+      [excluded, opts.mode, opts.city || "Tbilisi", opts.connectInternationally ?? false],
+    );
+    return Boolean(rows[0]?.found);
+  }
+
+  /**
    * Creates a real (or demo) Space with matched members, compatibility metadata, optional
    * SEE Guide welcome message, and member intros, all in one atomic transaction.
    */
@@ -685,8 +835,8 @@ export function createDb(pool: pg.Pool) {
     options: { postIntro?: boolean; respectExit?: boolean } = {},
   ): Promise<{ added: boolean; reason?: "not_found" | "exited" | "already_member" | "full" }> {
     return withTx(async (client) => {
-      const { rows: spaces } = await q<{ id: string; mode: Mode; max_members: number }>(
-        `SELECT id, mode, COALESCE(max_members, 6) AS max_members FROM spaces WHERE id = $1`,
+      const { rows: spaces } = await q<{ id: string; mode: Mode; kind: "group" | "meetup"; max_members: number }>(
+        `SELECT id, mode, COALESCE(kind, 'group') AS kind, COALESCE(max_members, 6) AS max_members FROM spaces WHERE id = $1`,
         [spaceId],
         client,
       );
@@ -709,7 +859,8 @@ export function createDb(pool: pg.Pool) {
       );
       const already = await isSpaceMember(spaceId, userId, client);
       if (already) return { added: false, reason: "already_member" };
-      if ((countRows[0]?.cnt ?? 0) >= space.max_members) return { added: false, reason: "full" };
+      const capacity = space.kind === "meetup" ? space.max_members : Math.min(space.max_members, 6);
+      if ((countRows[0]?.cnt ?? 0) >= capacity) return { added: false, reason: "full" };
 
       await q(`INSERT INTO space_members (space_id, user_id) VALUES ($1, $2) ON CONFLICT DO NOTHING`, [spaceId, userId], client);
 
@@ -1397,6 +1548,10 @@ export function createDb(pool: pg.Pool) {
     listUserSpaces,
     getSpaceWithMembers,
     getSpaceByExternalRoomId,
+    listOpenSpacesForMatching,
+    findSpaceByMemberSet,
+    listUserSpacesInCityMode,
+    hasUnmatchedUsersInCityMode,
     createSpace,
     addMemberToSpace,
     removeMemberFromSpace,
