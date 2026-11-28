@@ -23,18 +23,27 @@ export const DEFAULT_PREFERENCES: Preferences = {
 
 export const PREFERENCES_KEY = "see-preferences";
 const listeners = new Set<() => void>();
-let cached: Preferences | null = null;
+// The parsed settings are reused while the stored text is unchanged: React needs the same object
+// back until something changes, and a change made in another tab is still picked up.
+let cached: { raw: string | null; value: Preferences } | null = null;
 
 function read(): Preferences {
-  if (cached) return cached;
+  let raw: string | null = null;
+  try {
+    raw = window.localStorage.getItem(PREFERENCES_KEY);
+  } catch {
+    raw = null;
+  }
+  if (cached && cached.raw === raw) return cached.value;
   let stored: Partial<Preferences> = {};
   try {
-    stored = JSON.parse(window.localStorage.getItem(PREFERENCES_KEY) ?? "{}") as Partial<Preferences>;
+    const parsed: unknown = JSON.parse(raw ?? "{}");
+    if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) stored = parsed as Partial<Preferences>;
   } catch {
     stored = {};
   }
-  cached = { ...DEFAULT_PREFERENCES, ...stored };
-  return cached;
+  cached = { raw, value: { ...DEFAULT_PREFERENCES, ...stored } };
+  return cached.value;
 }
 
 export function getPreferences(): Preferences {
@@ -42,13 +51,15 @@ export function getPreferences(): Preferences {
 }
 
 export function setPreferences(patch: Partial<Preferences>) {
-  cached = { ...read(), ...patch };
+  const value = { ...read(), ...patch };
+  const raw = JSON.stringify(value);
   try {
-    window.localStorage.setItem(PREFERENCES_KEY, JSON.stringify(cached));
+    window.localStorage.setItem(PREFERENCES_KEY, raw);
   } catch {
     // Private mode or full storage: the change still applies until the page reloads.
   }
-  applyPreferences(cached);
+  cached = { raw, value };
+  applyPreferences(value);
   for (const l of listeners) l();
 }
 
