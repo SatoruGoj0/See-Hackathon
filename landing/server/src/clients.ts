@@ -214,10 +214,70 @@ function mapMatchingSpaceProposal(space: MatchingSpaceRecord): MatchSpaceProposa
  * When `MATCHING_ENGINE_URL` is unset, `isConfigured` is false and callers fall back safely.
  */
 export function createMatchingClient(cfg: RemoteServiceConfig, http: typeof fetch = fetch) {
+  async function upsertUser(
+    user: UserRecord,
+    intention: Mode,
+    status: "waiting" | "in_space" | "inactive" = "waiting",
+  ) {
+    if (!cfg.url) return { ok: false as const, status: 503, error: "Service not configured" };
+    const res = await callJson(cfg, http, "/api/v1/users", {
+      method: "POST",
+      body: buildUserUpsertPayload(user, intention, status),
+    });
+    if (!res.ok) {
+      console.warn(
+        `Matching Engine POST /api/v1/users failed for user ${user.id} (${intention}, HTTP ${res.status}): ${res.error}`,
+      );
+    }
+    return res;
+  }
+
+  async function matchSpaces(opts: {
+    city?: string | null;
+    intention: Mode;
+    minGroupSize?: number;
+    maxGroupSize?: number;
+  }): Promise<
+    | { ok: true; status: number; data: { spaces: MatchSpaceProposal[] } }
+    | { ok: false; status: number; error: string }
+  > {
+    if (!cfg.url) return { ok: false, status: 503, error: "Service not configured" };
+    const envMin = Number(process.env["MATCHING_MIN_GROUP_SIZE"] || 4);
+    const minSize = clampGroupSize(opts.minGroupSize ?? envMin, 2, 6);
+    const maxSize = clampGroupSize(opts.maxGroupSize ?? 6, minSize, 6);
+
+    const matchRes = await callJson<{ spaces?: MatchingSpaceRecord[] }>(
+      cfg,
+      http,
+      "/api/v1/spaces/match",
+      {
+        method: "POST",
+        body: {
+          city: opts.city || "Tbilisi",
+          intention: opts.intention,
+          min_size: minSize,
+          max_size: maxSize,
+          dry_run: false,
+        },
+      },
+    );
+    if (!matchRes.ok) {
+      console.warn(
+        `Matching Engine POST /api/v1/spaces/match failed (${opts.intention}, HTTP ${matchRes.status}): ${matchRes.error}`,
+      );
+      return matchRes;
+    }
+
+    const spaces = Array.isArray(matchRes.data.spaces) ? matchRes.data.spaces : [];
+    return { ok: true, status: matchRes.status, data: { spaces: spaces.map(mapMatchingSpaceProposal) } };
+  }
+
   return {
     isConfigured: Boolean(cfg.url),
     url: cfg.url,
     health: () => checkRemoteHealth(cfg, http),
+    upsertUser,
+    matchSpaces,
     /** Syncs the user to `/api/v1/users` and runs `/api/v1/spaces/match` for each target intention. */
     async requestMatch(
       user: UserRecord,
@@ -235,55 +295,30 @@ export function createMatchingClient(cfg: RemoteServiceConfig, http: typeof fetc
           ? normalized
           : ["friendship"];
 
-      const envMin = Number(process.env["MATCHING_MIN_GROUP_SIZE"] || 4);
-      const minSize = clampGroupSize(opts.minGroupSize ?? envMin, 2, 6);
-      const maxSize = clampGroupSize(opts.maxGroupSize ?? 6, minSize, 6);
-
       const proposals: MatchSpaceProposal[] = [];
       let anySucceeded = false;
       let lastFailure: { ok: false; status: number; error: string } | null = null;
 
       for (const intention of targetIntentions) {
-        const upsertRes = await callJson(cfg, http, "/api/v1/users", {
-          method: "POST",
-          body: buildUserUpsertPayload(user, intention, "waiting"),
-        });
+        const upsertRes = await upsertUser(user, intention, "waiting");
         if (!upsertRes.ok) {
-          console.warn(
-            `Matching Engine POST /api/v1/users failed for user ${user.id} (${intention}, HTTP ${upsertRes.status}): ${upsertRes.error}`,
-          );
           lastFailure = upsertRes;
           continue;
         }
 
-        const matchRes = await callJson<{ spaces?: MatchingSpaceRecord[] }>(
-          cfg,
-          http,
-          "/api/v1/spaces/match",
-          {
-            method: "POST",
-            body: {
-              city: user.city || "Tbilisi",
-              intention,
-              min_size: minSize,
-              max_size: maxSize,
-              dry_run: false,
-            },
-          },
-        );
+        const matchRes = await matchSpaces({
+          city: user.city,
+          intention,
+          minGroupSize: opts.minGroupSize,
+          maxGroupSize: opts.maxGroupSize,
+        });
         if (!matchRes.ok) {
-          console.warn(
-            `Matching Engine POST /api/v1/spaces/match failed (${intention}, HTTP ${matchRes.status}): ${matchRes.error}`,
-          );
           lastFailure = matchRes;
           continue;
         }
 
         anySucceeded = true;
-        const spaces = Array.isArray(matchRes.data.spaces) ? matchRes.data.spaces : [];
-        for (const space of spaces) {
-          proposals.push(mapMatchingSpaceProposal(space));
-        }
+        proposals.push(...matchRes.data.spaces);
       }
 
       if (!anySucceeded && lastFailure) return lastFailure;

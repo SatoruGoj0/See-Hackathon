@@ -398,6 +398,29 @@ export function demoApi(path: string, method: string, body: unknown): unknown {
     }
   }
 
+  if (parts[0] === "matching" && parts[1] === "request" && method === "POST") {
+    const mode = body && typeof body === "object" && isMode((body as Row)["mode"]) ? (body as Row)["mode"] : "friendship";
+    const match = SPACES.find((s) => s.mode === mode && !db.members.includes(s.id) && !db.exits.includes(s.id));
+    if (match) {
+      db.members.push(match.id);
+      const { persona_ids, ...spaceInfo } = match;
+      return done({
+        ok: true,
+        request: { mode, status: "matched", matched_space_id: match.id },
+        matchedSpaces: [{ ...spaceInfo, member_count: persona_ids.length + 1 }],
+        queued: false,
+        matchingConfigured: false,
+      });
+    }
+    return done({
+      ok: true,
+      request: { mode, status: "pending" },
+      matchedSpaces: [],
+      queued: true,
+      matchingConfigured: false,
+    });
+  }
+
   if (parts[0] === "spaces") {
     const id = parts[1];
     if (!id) return SPACES.filter((s) => db.members.includes(s.id)).map(({ persona_ids, ...s }) => ({ ...s, member_count: persona_ids.length + 1 }));

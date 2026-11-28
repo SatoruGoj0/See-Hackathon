@@ -1,8 +1,48 @@
 import { Hono, type Context } from "hono";
 import { timingSafeEqual } from "node:crypto";
-import { cleanText, isMode, LIMITS, parseLimit } from "../../shared/validation.ts";
-import type { ChatClient, MatchingClient } from "./clients.ts";
+import { cleanText, isMode, LIMITS, normalizeIntentions, parseLimit, type Mode } from "../../shared/validation.ts";
+import type { ChatClient, MatchingClient, MatchSpaceProposal } from "./clients.ts";
 import type { Db } from "./db.ts";
+
+/**
+ * Persists Matching Engine Space proposals into Postgres (deduplicating by `external_room_id`)
+ * and notifies the Chat VPS for each newly created Space.
+ */
+export async function persistSpaceProposals(
+  deps: { db: Db; chat: ChatClient },
+  proposals: MatchSpaceProposal[],
+) {
+  const createdSpaces: any[] = [];
+  for (const proposal of proposals) {
+    if (!proposal.name || !isMode(proposal.mode) || !Array.isArray(proposal.memberIds)) continue;
+    if (proposal.matchingSpaceId) {
+      const existing = await deps.db.getSpaceByExternalRoomId(proposal.matchingSpaceId);
+      if (existing) {
+        createdSpaces.push(existing);
+        continue;
+      }
+    }
+    const created = await deps.db.createSpace({
+      name: cleanText(proposal.name, 120) || "SEE Space",
+      mode: proposal.mode,
+      description: cleanText(proposal.description, 500),
+      city: cleanText(proposal.city, LIMITS.city) || null,
+      memberIds: proposal.memberIds,
+      matchScore: proposal.matchScore ?? null,
+      matchReasons: proposal.matchReasons ?? [],
+      recommendedPartners: proposal.recommendedPartners ?? [],
+      externalRoomId: proposal.matchingSpaceId ?? null,
+      welcomeMessage: proposal.welcomeMessage ?? null,
+    });
+    createdSpaces.push(created.space);
+    await deps.chat
+      .syncSpace({ id: created.space.id, name: created.space.name, mode: created.space.mode }, created.addedMemberIds)
+      .catch((err) => {
+        console.warn("Chat syncSpace failed:", err instanceof Error ? err.message : err);
+      });
+  }
+  return createdSpaces;
+}
 
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
@@ -83,6 +123,56 @@ export function createInternalRoutes(deps: InternalDeps) {
     const limit = parseLimit(c.req.query("limit"), 100, 500);
     const items = await deps.db.listPendingMatchRequests(modeRaw && isMode(modeRaw) ? modeRaw : undefined, limit);
     return c.json({ items });
+  });
+
+  r.post("/matching/sync-all", async (c) => {
+    if (!deps.matching.isConfigured) {
+      return c.json({ error: "Matching Engine is not configured" }, 503);
+    }
+
+    const b = await body(c);
+    const minGroupSize = typeof b["minGroupSize"] === "number" ? b["minGroupSize"] : undefined;
+    const maxGroupSize = typeof b["maxGroupSize"] === "number" ? b["maxGroupSize"] : undefined;
+
+    const users = await deps.db.listOnboardedUsers();
+    const syncedUserIds = new Set<string>();
+    const createdSpaces: any[] = [];
+
+    for (const intention of ["friendship", "collaboration"] as const satisfies readonly Mode[]) {
+      const cohort = users.filter((u) => {
+        const ints = normalizeIntentions(u.intentions);
+        return ints.length ? ints.includes(intention) : intention === "friendship";
+      });
+      if (cohort.length === 0) continue;
+
+      const cities = new Map<string, string>();
+      for (const user of cohort) {
+        const res = await deps.matching.upsertUser(user, intention, "waiting");
+        if (res.ok) {
+          syncedUserIds.add(user.id);
+          const city = user.city || "Tbilisi";
+          const key = city.toLowerCase();
+          if (!cities.has(key)) cities.set(key, city);
+        }
+      }
+
+      for (const city of cities.values()) {
+        const matchRes = await deps.matching.matchSpaces({
+          city,
+          intention,
+          minGroupSize,
+          maxGroupSize,
+        });
+        if (!matchRes.ok || matchRes.data.spaces.length === 0) continue;
+        const persisted = await persistSpaceProposals(
+          { db: deps.db, chat: deps.chat },
+          matchRes.data.spaces,
+        );
+        createdSpaces.push(...persisted);
+      }
+    }
+
+    return c.json({ syncedUsers: syncedUserIds.size, createdSpaces });
   });
 
   r.get("/spaces/:id", async (c) => {

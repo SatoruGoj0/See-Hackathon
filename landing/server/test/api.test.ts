@@ -696,11 +696,18 @@ describe("SEE API", { skip: !DB && "set TEST_DATABASE_URL to run API tests" }, (
       body: JSON.stringify({ mode: "collaboration", min_group_size: 4, max_group_size: 5 }),
     });
     assert.equal(findMatchRes.status, 200);
-    const findMatchJson = (await findMatchRes.json()) as { ok: boolean; spaces: any[] };
+    const findMatchJson = (await findMatchRes.json()) as {
+      ok: boolean;
+      matchedSpaces: any[];
+      queued: boolean;
+      matchingConfigured: boolean;
+    };
     assert.equal(findMatchJson.ok, true);
-    assert.equal(findMatchJson.spaces.length, 1);
-    assert.equal(findMatchJson.spaces[0].name, "Tbilisi Builders");
-    assert.equal(findMatchJson.spaces[0].external_room_id, "spc_find_match");
+    assert.equal(findMatchJson.queued, false);
+    assert.equal(findMatchJson.matchingConfigured, true);
+    assert.equal(findMatchJson.matchedSpaces.length, 1);
+    assert.equal(findMatchJson.matchedSpaces[0].name, "Tbilisi Builders");
+    assert.equal(findMatchJson.matchedSpaces[0].external_room_id, "spc_find_match");
     assert.ok(
       remoteCalls.some(
         (c) =>
@@ -712,12 +719,41 @@ describe("SEE API", { skip: !DB && "set TEST_DATABASE_URL to run API tests" }, (
     );
     assert.ok(
       remoteCalls.some(
-        (c) => c.url === "http://chat.internal:8001/rooms/sync" && c.body.space_id === findMatchJson.spaces[0].id,
+        (c) => c.url === "http://chat.internal:8001/rooms/sync" && c.body.space_id === findMatchJson.matchedSpaces[0].id,
       ),
     );
 
+    // POST /api/matching/request returns queued: true when Matching Engine forms 0 Spaces
+    const queuedApp = createApp({
+      pool,
+      appUrl: APP_URL,
+      matching: { url: "http://matching.internal:8000", apiKey: "m-key", timeoutMs: 2000 },
+      fetch: async (input, init) => {
+        const url = String(input);
+        if (url.endsWith("/api/v1/users")) {
+          const parsed = init?.body ? JSON.parse(String(init.body)) : {};
+          return Response.json({ ...parsed, reliability_score: 0.75 });
+        }
+        if (url.endsWith("/api/v1/spaces/match")) {
+          return Response.json({ city: "Tbilisi", intention: "collaboration", dry_run: false, matched_count: 0, unmatched_user_ids: [uid], spaces: [], duration_ms: 1.0 });
+        }
+        return Response.json({ ok: true });
+      },
+    });
+    const queuedRes = await queuedApp.request("/api/matching/request", {
+      method: "POST",
+      headers: { cookie: `see_session=${token}`, "content-type": "application/json" },
+      body: JSON.stringify({ mode: "collaboration" }),
+    });
+    assert.equal(queuedRes.status, 200);
+    const queuedJson = (await queuedRes.json()) as { ok: boolean; matchedSpaces: any[]; queued: boolean };
+    assert.equal(queuedJson.ok, true);
+    assert.deepEqual(queuedJson.matchedSpaces, []);
+    assert.equal(queuedJson.queued, true);
+
     // Internal endpoints require key
     assert.equal((await wired.request("/api/internal/health")).status, 401);
+    assert.equal((await wired.request("/api/internal/matching/sync-all", { method: "POST" })).status, 401);
     const intHealth = await wired.request("/api/internal/health", { headers: { "x-internal-key": "secret-key-123" } });
     assert.equal(intHealth.status, 200);
     const candidatesRes = await wired.request("/api/internal/matching/candidates?mode=collaboration&city=Tbilisi", {
@@ -726,6 +762,57 @@ describe("SEE API", { skip: !DB && "set TEST_DATABASE_URL to run API tests" }, (
     assert.equal(candidatesRes.status, 200);
     const candidatesJson = (await candidatesRes.json()) as { items: any[] };
     assert.ok(candidatesJson.items.some((u) => u.id === uid));
+
+    // POST /api/internal/matching/sync-all pushes onboarded users and persists matched Spaces
+    const syncAllCalls: { url: string; body: any }[] = [];
+    const syncAllApp = createApp({
+      pool,
+      appUrl: APP_URL,
+      internalApiKey: "secret-key-123",
+      matching: { url: "http://matching.internal:8000", apiKey: "m-key", timeoutMs: 2000 },
+      chat: { url: "http://chat.internal:8001", wsUrl: "wss://chat.internal/ws", apiKey: "c-key", timeoutMs: 2000, proxyMessages: false },
+      fetch: async (input, init) => {
+        const url = String(input);
+        const body = init?.body ? JSON.parse(String(init.body)) : null;
+        syncAllCalls.push({ url, body });
+        if (url.endsWith("/api/v1/users")) return Response.json({ ...body });
+        if (url.endsWith("/api/v1/spaces/match")) {
+          return Response.json({
+            city: body.city,
+            intention: body.intention,
+            dry_run: false,
+            matched_count: 1,
+            unmatched_user_ids: [],
+            spaces: body.intention === "collaboration"
+              ? [
+                  {
+                    space_id: "spc_sync_all_collab",
+                    intention: "collaboration",
+                    city: body.city,
+                    member_ids: [uid],
+                    shared_ground_pct: 90,
+                    why_together_cards: [],
+                    seeguide_context: { suggested_space_title: "Sync All Collab", why_together_summary: "Synced!" },
+                    recommended_partners: [],
+                  },
+                ]
+              : [],
+            duration_ms: 2.0,
+          });
+        }
+        return Response.json({ ok: true });
+      },
+    });
+    const syncAllRes = await syncAllApp.request("/api/internal/matching/sync-all", {
+      method: "POST",
+      headers: { "x-internal-key": "secret-key-123" },
+    });
+    assert.equal(syncAllRes.status, 200);
+    const syncAllJson = (await syncAllRes.json()) as { syncedUsers: number; createdSpaces: any[] };
+    assert.ok(syncAllJson.syncedUsers >= 1);
+    assert.ok(syncAllJson.createdSpaces.some((s) => s.external_room_id === "spc_sync_all_collab"));
+    assert.ok(syncAllCalls.some((c) => c.url.endsWith("/api/v1/users") && c.body.user_id === uid && c.body.status === "waiting"));
+    assert.ok(syncAllCalls.some((c) => c.url.endsWith("/rooms/sync")));
 
     // Chat VPS posts a SEEGuide message via internal API
     const guideMsg = await wired.request(`/api/internal/spaces/${realSpace.id}/messages`, {
