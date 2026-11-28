@@ -22,7 +22,7 @@ export const logMailer: Mailer = async (email) => {
 
 // The logo is served by the site the link points to; if the mail app blocks images, alt text shows "SEE".
 const page = (title: string, intro: string, link: string, button: string, outro: string) => `<!doctype html>
-<html><body style="margin:0;padding:24px;background:#f4efe4;font-family:system-ui,-apple-system,sans-serif;color:#0a3535">
+<html><body style="margin:0;padding:24px;background:#f4efe4;font-family:Rubik,system-ui,-apple-system,sans-serif;color:#0a3535">
 <div style="max-width:480px;margin:0 auto;background:#fffdf8;border-radius:16px;padding:32px">
 <p style="margin:0 0 24px"><img src="${new URL(link).origin}/see-logo-email.png" width="96" height="47" alt="SEE" style="display:block;border:0;color:#20988e;font-size:22px;font-weight:800"></p>
 <h1 style="font-size:20px;margin:0 0 12px">${title}</h1>
