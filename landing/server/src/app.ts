@@ -35,7 +35,7 @@ import type { ChatServiceConfig, LlmConfig, RemoteServiceConfig } from "./config
 import { createDb, type EmailTokenPurpose } from "./db.ts";
 import { logMailer, resetPasswordMessage, verifyEmailMessage, type Mailer } from "./email.ts";
 import { cleanJpeg } from "./avatars.ts";
-import { createInternalRoutes } from "./internal.ts";
+import { createInternalRoutes, persistSpaceProposals } from "./internal.ts";
 import { AttemptLimiter } from "./limiter.ts";
 import { hashPassword, verifyPassword } from "./passwords.ts";
 
