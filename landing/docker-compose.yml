@@ -48,6 +48,7 @@ services:
       INTERNAL_API_KEY: ${INTERNAL_API_KEY:-}
       RESEND_API_KEY: ${RESEND_API_KEY:-}
       EMAIL_FROM: ${EMAIL_FROM:-SEE <no-reply@getseeapp.com>}
+      NOTIFICATION_EMAILS: ${NOTIFICATION_EMAILS:-true}
       OPENAI_API_KEY: ${OPENAI_API_KEY:-}
       OPENAI_MODEL: ${OPENAI_MODEL:-gpt-4o-mini}
       OPENAI_BASE_URL: ${OPENAI_BASE_URL:-}

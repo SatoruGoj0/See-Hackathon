@@ -19,6 +19,7 @@ import { Route as AuthenticatedOnboardingRouteImport } from './routes/_authentic
 import { Route as ApiSplatRouteImport } from './routes/api/$'
 import { Route as AuthenticatedAppIndexRouteImport } from './routes/_authenticated/app.index'
 import { Route as AuthenticatedAppProfileRouteImport } from './routes/_authenticated/app.profile'
+import { Route as AuthenticatedAppSettingsRouteImport } from './routes/_authenticated/app.settings'
 import { Route as AuthenticatedAppSpacesIndexRouteImport } from './routes/_authenticated/app.spaces.index'
 import { Route as AuthenticatedAppSpacesSpaceIdRouteImport } from './routes/_authenticated/app.spaces.$spaceId'
 
@@ -71,6 +72,11 @@ const AuthenticatedAppProfileRoute = AuthenticatedAppProfileRouteImport.update({
   path: '/profile',
   getParentRoute: () => AuthenticatedAppRoute,
 } as any)
+const AuthenticatedAppSettingsRoute = AuthenticatedAppSettingsRouteImport.update({
+  id: '/settings',
+  path: '/settings',
+  getParentRoute: () => AuthenticatedAppRoute,
+} as any)
 const AuthenticatedAppSpacesIndexRoute =
   AuthenticatedAppSpacesIndexRouteImport.update({
     id: '/spaces/',
@@ -93,6 +99,7 @@ export interface FileRoutesByFullPath {
   '/onboarding': typeof AuthenticatedOnboardingRoute
   '/api/$': typeof ApiSplatRoute
   '/app/profile': typeof AuthenticatedAppProfileRoute
+  '/app/settings': typeof AuthenticatedAppSettingsRoute
   '/app/': typeof AuthenticatedAppIndexRoute
   '/app/spaces/$spaceId': typeof AuthenticatedAppSpacesSpaceIdRoute
   '/app/spaces/': typeof AuthenticatedAppSpacesIndexRoute
@@ -105,6 +112,7 @@ export interface FileRoutesByTo {
   '/onboarding': typeof AuthenticatedOnboardingRoute
   '/api/$': typeof ApiSplatRoute
   '/app/profile': typeof AuthenticatedAppProfileRoute
+  '/app/settings': typeof AuthenticatedAppSettingsRoute
   '/app': typeof AuthenticatedAppIndexRoute
   '/app/spaces/$spaceId': typeof AuthenticatedAppSpacesSpaceIdRoute
   '/app/spaces': typeof AuthenticatedAppSpacesIndexRoute
@@ -120,6 +128,7 @@ export interface FileRoutesById {
   '/_authenticated/onboarding': typeof AuthenticatedOnboardingRoute
   '/api/$': typeof ApiSplatRoute
   '/_authenticated/app/profile': typeof AuthenticatedAppProfileRoute
+  '/_authenticated/app/settings': typeof AuthenticatedAppSettingsRoute
   '/_authenticated/app/': typeof AuthenticatedAppIndexRoute
   '/_authenticated/app/spaces/$spaceId': typeof AuthenticatedAppSpacesSpaceIdRoute
   '/_authenticated/app/spaces/': typeof AuthenticatedAppSpacesIndexRoute
@@ -135,6 +144,7 @@ export interface FileRouteTypes {
     | '/onboarding'
     | '/api/$'
     | '/app/profile'
+    | '/app/settings'
     | '/app/'
     | '/app/spaces/$spaceId'
     | '/app/spaces/'
@@ -147,6 +157,7 @@ export interface FileRouteTypes {
     | '/onboarding'
     | '/api/$'
     | '/app/profile'
+    | '/app/settings'
     | '/app'
     | '/app/spaces/$spaceId'
     | '/app/spaces'
@@ -161,6 +172,7 @@ export interface FileRouteTypes {
     | '/_authenticated/onboarding'
     | '/api/$'
     | '/_authenticated/app/profile'
+    | '/_authenticated/app/settings'
     | '/_authenticated/app/'
     | '/_authenticated/app/spaces/$spaceId'
     | '/_authenticated/app/spaces/'
@@ -247,6 +259,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof AuthenticatedAppProfileRouteImport
       parentRoute: typeof AuthenticatedAppRoute
     }
+    '/_authenticated/app/settings': {
+      id: '/_authenticated/app/settings'
+      path: '/settings'
+      fullPath: '/app/settings'
+      preLoaderRoute: typeof AuthenticatedAppSettingsRouteImport
+      parentRoute: typeof AuthenticatedAppRoute
+    }
     '/_authenticated/app/spaces/': {
       id: '/_authenticated/app/spaces/'
       path: '/spaces'
@@ -266,6 +285,7 @@ declare module '@tanstack/react-router' {
 
 interface AuthenticatedAppRouteChildren {
   AuthenticatedAppProfileRoute: typeof AuthenticatedAppProfileRoute
+  AuthenticatedAppSettingsRoute: typeof AuthenticatedAppSettingsRoute
   AuthenticatedAppIndexRoute: typeof AuthenticatedAppIndexRoute
   AuthenticatedAppSpacesSpaceIdRoute: typeof AuthenticatedAppSpacesSpaceIdRoute
   AuthenticatedAppSpacesIndexRoute: typeof AuthenticatedAppSpacesIndexRoute
@@ -273,6 +293,7 @@ interface AuthenticatedAppRouteChildren {
 
 const AuthenticatedAppRouteChildren: AuthenticatedAppRouteChildren = {
   AuthenticatedAppProfileRoute: AuthenticatedAppProfileRoute,
+  AuthenticatedAppSettingsRoute: AuthenticatedAppSettingsRoute,
   AuthenticatedAppIndexRoute: AuthenticatedAppIndexRoute,
   AuthenticatedAppSpacesSpaceIdRoute: AuthenticatedAppSpacesSpaceIdRoute,
   AuthenticatedAppSpacesIndexRoute: AuthenticatedAppSpacesIndexRoute,

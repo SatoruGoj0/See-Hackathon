@@ -1,5 +1,6 @@
 // Password hashing and emails. No database needed: cd server && npm test
 import assert from "node:assert/strict";
+import { digestMessage, newSpaceMessage } from "../src/email.ts";
 import { LIMITS } from "../../shared/validation.ts";
 import { cleanJpeg } from "../src/avatars.ts";
 import { describe, it } from "node:test";
@@ -74,5 +75,15 @@ describe("profile photos", () => {
     huge.writeUInt16BE(9000, sof + 5);
     assert.equal(cleanJpeg(huge), null, "taller than the limit");
     assert.equal(cleanJpeg(new Uint8Array(LIMITS.avatarBytes + 1)), null, "too large");
+  });
+});
+
+describe("notification emails", () => {
+  it("escapes Space names in the HTML", () => {
+    const m = newSpaceMessage("a@example.com", "<script>x</script>", "https://app.example.com/app/spaces/1");
+    assert.ok(!m.html.includes("<script>"));
+    const d = digestMessage("a@example.com", [{ name: "<img src=x>", unread: 2 }, { name: "Walkers", unread: 1 }], "https://app.example.com/app/spaces");
+    assert.ok(!d.html.includes("<img src=x>"));
+    assert.equal(d.subject, "3 unread messages in your Spaces");
   });
 });

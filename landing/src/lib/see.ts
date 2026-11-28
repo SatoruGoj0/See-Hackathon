@@ -1,4 +1,5 @@
 import { infiniteQueryOptions, queryOptions } from "@tanstack/react-query";
+import type { NotificationSettings } from "../../shared/validation";
 import { MODES as SHARED_MODES, type FeedScope, type Mode } from "../../shared/validation";
 import { api } from "./api";
 
@@ -33,7 +34,7 @@ export type Me = {
   id: string; email: string | null; display_name: string; avatar_url: string | null; bio: string | null;
   birth_date: string | null; is_student: boolean | null; university: string | null; intentions: Mode[]; interests: string[]; onboarded: boolean;
   city: string | null; connect_internationally: boolean; space_tour_done: boolean; has_password: boolean; has_google: boolean; email_verified: boolean;
-};
+} & NotificationSettings;
 export type Comment = { id: string; user_id: string; body: string; created_at: string };
 export type Post = { id: string; mode: Mode; user_id: string; tag: string; body: string; created_at: string; cursor: string; like_count: number; liked: boolean; comments: Comment[] };
 export type Space = {
@@ -177,6 +178,19 @@ export const postsQuery = (mode: Mode, scope: FeedScope) =>
     queryFn: ({ pageParam }) =>
       api<PostsPage>(`/posts?mode=${mode}&scope=${scope}${pageParam ? `&before=${encodeURIComponent(pageParam)}` : ""}`),
     getNextPageParam: (last) => last.next,
+  });
+
+/** Unread messages per Space, with the latest one; checked every 15 s for badges and notifications. */
+export type UnreadSpace = {
+  space_id: string; name: string; mode: Mode; kind: "group" | "meetup"; unread: number;
+  last_id: string | null; last_kind: string | null; last_body: string | null; last_author: string | null; last_at: string | null;
+};
+export const notificationsQuery = () =>
+  queryOptions({
+    queryKey: ["notifications"],
+    queryFn: () => api<{ spaces: UnreadSpace[]; total: number }>("/notifications"),
+    refetchInterval: 15_000,
+    refetchIntervalInBackground: true,
   });
 
 export const mySpacesQuery = () => queryOptions({ queryKey: ["my-spaces"], queryFn: () => api<Space[]>("/spaces") });

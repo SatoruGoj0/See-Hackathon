@@ -1,4 +1,5 @@
 import { App as CapacitorApp } from "@capacitor/app";
+import { applyPreferences, PREFERENCES_BOOT_SCRIPT, watchSystemTheme } from "@/lib/preferences";
 import { Capacitor } from "@capacitor/core";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import {
@@ -112,8 +113,10 @@ export const Route = createRootRouteWithContext<{ queryClient: QueryClient }>()(
 
 function RootShell({ children }: { children: ReactNode }) {
   return (
-    <html lang="en">
+    <html lang="en" suppressHydrationWarning>
       <head>
+        {/* Theme and text size before the first paint (see src/lib/preferences.ts) */}
+        <script dangerouslySetInnerHTML={{ __html: PREFERENCES_BOOT_SCRIPT }} />
         <HeadContent />
       </head>
       <body>
@@ -127,6 +130,11 @@ function RootShell({ children }: { children: ReactNode }) {
 function RootComponent() {
   const { queryClient } = Route.useRouteContext();
   const router = useRouter();
+
+  useEffect(() => {
+    applyPreferences();
+    return watchSystemTheme();
+  }, []);
 
   useEffect(() => {
     if (!Capacitor.isNativePlatform()) return;

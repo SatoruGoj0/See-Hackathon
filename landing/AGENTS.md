@@ -34,6 +34,18 @@
   (`server/src/avatars.ts`), stores it in the `avatars` table and sets `users.avatar_url` to
   `/api/avatars/<id>?v=<version>`. Google sign-in never replaces an uploaded photo.
 
+## Settings and notifications
+- `/app/settings`. Device settings (theme, larger text, reduce motion, Enter sends, browser
+  notifications on/off) are in localStorage (`src/lib/preferences.ts`); a script in `<head>` applies
+  them before the first paint. Account settings (which notifications, which emails) are columns on
+  `users`, changed through `PATCH /api/me/notifications`.
+- Dark theme: `.dark` in `src/styles.css`, plus `.dark .theme-friendship` / `.dark .theme-collaboration`.
+- Unread: `space_members.last_read_at`, moved when the newest messages are loaded. `GET /api/notifications`
+  returns unread counts and the latest message per Space; the app checks it every 15 s for badges and
+  browser notifications (`src/lib/use-notifications.ts`). Works while SEE is open in a tab; there is no push yet.
+- Emails (`server/src/notifications.ts`, every 5 min): "you're in a new Space" and a daily digest of
+  messages unread for 2 hours. Each is claimed in the database before sending. `NOTIFICATION_EMAILS=false` stops them.
+
 ## Rules for user input
 - Length limits and request checks are in `shared/validation.ts`, used by the server, the test
   account and the forms. Change a rule there rather than in a component or a route.

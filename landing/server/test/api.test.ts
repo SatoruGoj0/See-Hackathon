@@ -425,6 +425,51 @@ describe("SEE API", { skip: !DB && "set TEST_DATABASE_URL to run API tests" }, (
     assert.equal((await app.request(`/api/avatars/${a.id}`, { headers: { cookie: `see_session=${b.token}` } })).status, 404);
   });
 
+  it("saves notification settings and counts unread messages until the chat is opened", async () => {
+    const a = await user("Reader", { intentions: ["friendship"] });
+    const b = await user("Writer", { intentions: ["friendship"] });
+    const id = await space("friendship", [a.id, b.id]);
+
+    assert.equal((await a.call("/me/notifications", { method: "PATCH", body: { email_digest: false, notify_meetups: false } })).status, 200);
+    const me = (await a.call("/me")).json;
+    assert.equal(me.email_digest, false);
+    assert.equal(me.notify_meetups, false);
+    assert.equal(me.notify_messages, true);
+    assert.equal((await a.call("/me/notifications", { method: "PATCH", body: { password_hash: "x" } })).status, 400);
+
+    await a.call(`/spaces/${id}/messages`); // a has read everything so far
+    await b.call(`/spaces/${id}/messages`, { method: "POST", body: { body: "Anyone up for coffee?" } });
+    await a.call(`/spaces/${id}/messages`, { method: "POST", body: { body: "my own message" } });
+    let n = (await a.call("/notifications")).json;
+    const mine = n.spaces.find((s: any) => s.space_id === id);
+    assert.equal(mine.unread, 1, "only what others wrote");
+    assert.equal(mine.last_body, "Anyone up for coffee?");
+    assert.equal(mine.last_author, "Writer");
+    assert.equal(n.total, 1);
+
+    await a.call(`/spaces/${id}/messages`);
+    n = (await a.call("/notifications")).json;
+    assert.equal(n.total, 0, "opening the chat marks it read");
+  });
+
+  it("adds and changes a password and signs out other devices", async () => {
+    const a = await user("Secure");
+    const other = randomBytes(32).toString("hex");
+    await pool.query(`INSERT INTO sessions (token, user_id, expires_at) VALUES ($1,$2, now() + interval '1 day')`, [hashToken(other), a.id]);
+
+    assert.equal((await a.call("/me/password", { method: "POST", body: { password: "short" } })).status, 400);
+    assert.equal((await a.call("/me/password", { method: "POST", body: { password: "first long password" } })).status, 200, "Google account adds a password");
+    assert.equal((await a.call("/me")).json.has_password, true);
+    assert.equal((await a.call("/me/password", { method: "POST", body: { current_password: "wrong one here", password: "second long password" } })).status, 400);
+    assert.equal((await a.call("/me/password", { method: "POST", body: { current_password: "first long password", password: "second long password" } })).status, 200);
+
+    await pool.query(`INSERT INTO sessions (token, user_id, expires_at) VALUES ($1,$2, now() + interval '1 day')`, [hashToken(other), a.id]);
+    assert.equal((await a.call("/me/sessions/revoke-others", { method: "POST" })).json.ended, 1);
+    const { rowCount } = await pool.query(`SELECT 1 FROM sessions WHERE token = $1`, [hashToken(other)]);
+    assert.equal(rowCount, 0);
+    assert.equal((await a.call("/me")).status, 200, "this session stays");
+  });
+
   it("keeps feeds separate: no reading, posting or liking in a mode you didn't choose", async () => {
     const friend = await user("Friend", { intentions: ["friendship"] });
     const maker = await user("Maker", { intentions: ["collaboration"] });

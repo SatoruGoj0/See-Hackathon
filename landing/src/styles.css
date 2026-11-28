@@ -180,8 +180,100 @@
   --sidebar-accent-foreground: oklch(0.312 0.053 129.6);
 }
 
+/* Dark theme: deep teal-ink surfaces, the logo teal lightened for contrast. */
 .dark {
   color-scheme: dark;
+  --background: oklch(0.19 0.02 205);
+  --foreground: oklch(0.93 0.015 90);
+  --card: oklch(0.23 0.022 205);
+  --card-foreground: oklch(0.93 0.015 90);
+  --popover: oklch(0.23 0.022 205);
+  --popover-foreground: oklch(0.93 0.015 90);
+  --primary: oklch(0.74 0.1 186);
+  --primary-foreground: oklch(0.18 0.03 200);
+  --secondary: oklch(0.28 0.025 200);
+  --secondary-foreground: oklch(0.93 0.015 90);
+  --muted: oklch(0.27 0.02 205);
+  --muted-foreground: oklch(0.72 0.02 200);
+  --accent: oklch(0.7 0.1 186);
+  --accent-foreground: oklch(0.18 0.03 200);
+  --tint: oklch(0.29 0.04 190);
+  --brand: oklch(0.72 0.11 186);
+  --brand-tint: oklch(0.29 0.04 190);
+  --sage: oklch(0.5 0.05 128);
+  --terracotta: oklch(0.6 0.09 50);
+  --friend: oklch(0.743 0.063 233.9);
+  --friend-tint: oklch(0.29 0.04 236);
+  --collab: oklch(0.74 0.08 118);
+  --collab-tint: oklch(0.29 0.04 120);
+  --destructive: oklch(0.65 0.19 27);
+  --destructive-foreground: oklch(0.98 0.01 88);
+  --border: oklch(0.32 0.02 205);
+  --input: oklch(0.36 0.02 205);
+  --ring: oklch(0.7 0.1 186);
+  --sidebar: oklch(0.21 0.02 205);
+  --sidebar-foreground: oklch(0.93 0.015 90);
+  --sidebar-primary: oklch(0.74 0.1 186);
+  --sidebar-primary-foreground: oklch(0.18 0.03 200);
+  --sidebar-accent: oklch(0.29 0.04 190);
+  --sidebar-accent-foreground: oklch(0.93 0.015 90);
+  --sidebar-border: oklch(0.32 0.02 205);
+  --sidebar-ring: oklch(0.7 0.1 186);
+  --shadow-soft: 0 12px 32px -16px oklch(0 0 0 / 60%);
+}
+/* Mode palettes in the dark: Venice Blue and Black Forest become the surfaces, the light tones the accents. */
+.dark .theme-friendship {
+  --background: oklch(0.2 0.035 240);
+  --foreground: oklch(0.94 0.02 88);
+  --card: oklch(0.245 0.04 238);
+  --card-foreground: oklch(0.94 0.02 88);
+  --popover: oklch(0.245 0.04 238);
+  --popover-foreground: oklch(0.94 0.02 88);
+  --primary: oklch(0.743 0.063 233.9);
+  --primary-foreground: oklch(0.2 0.035 240);
+  --accent: oklch(0.743 0.063 233.9);
+  --accent-foreground: oklch(0.2 0.035 240);
+  --ring: oklch(0.743 0.063 233.9);
+  --tint: oklch(0.3 0.05 237);
+  --secondary: oklch(0.3 0.05 237);
+  --secondary-foreground: oklch(0.94 0.02 88);
+  --muted: oklch(0.28 0.035 238);
+  --muted-foreground: oklch(0.75 0.03 235);
+  --border: oklch(0.34 0.04 238);
+  --input: oklch(0.38 0.04 238);
+}
+.dark .theme-collaboration {
+  --background: oklch(0.2 0.03 128);
+  --foreground: oklch(0.96 0.03 100);
+  --card: oklch(0.245 0.035 126);
+  --card-foreground: oklch(0.96 0.03 100);
+  --popover: oklch(0.245 0.035 126);
+  --popover-foreground: oklch(0.96 0.03 100);
+  --primary: oklch(0.8 0.08 115);
+  --primary-foreground: oklch(0.2 0.03 128);
+  --accent: oklch(0.72 0.08 118);
+  --accent-foreground: oklch(0.2 0.03 128);
+  --ring: oklch(0.72 0.08 118);
+  --tint: oklch(0.3 0.045 122);
+  --secondary: oklch(0.3 0.045 122);
+  --secondary-foreground: oklch(0.96 0.03 100);
+  --muted: oklch(0.28 0.03 126);
+  --muted-foreground: oklch(0.76 0.04 115);
+  --border: oklch(0.34 0.04 124);
+  --input: oklch(0.38 0.04 124);
+}
+
+/* Settings → Larger text: everything sized in rem grows with it. */
+.text-large {
+  font-size: 112.5%;
+}
+/* Settings → Reduce motion (on top of the system setting below). */
+.reduce-motion *,
+.reduce-motion *::before,
+.reduce-motion *::after {
+  animation: none !important;
+  transition: none !important;
+  scroll-behavior: auto !important;
 }
 
 @layer base {

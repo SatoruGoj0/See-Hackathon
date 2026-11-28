@@ -18,6 +18,7 @@ import {
   parseNewGame,
   parseNewMeetup,
   parseNewPost,
+  parseNotificationSettings,
   parseProfilePatch,
   parseVoteChoice,
   type Result,
@@ -200,7 +201,7 @@ function seed(): DB {
   const p = (id: number, mode: string, author: string, tag: string, body: string, min: number) =>
     ({ id: `p${id}`, mode, user_id: author, tag, body, created_at: ago(min) });
   return {
-    me: { id: ME, email: "test@see.demo", display_name: "Test User", avatar_url: null, bio: null, birth_date: null, has_password: false, has_google: false, email_verified: true, is_student: null, university: null, intentions: [], interests: [], city: null, connect_internationally: false, onboarded: false, space_tour_done: false },
+    me: { id: ME, email: "test@see.demo", display_name: "Test User", avatar_url: null, bio: null, birth_date: null, has_password: false, has_google: false, email_verified: true, is_student: null, university: null, intentions: [], interests: [], city: null, connect_internationally: false, onboarded: false, space_tour_done: false, notify_messages: true, notify_meetups: true, notify_spaces: true, email_new_space: true, email_digest: true },
     members: [],
     exits: [],
     cleared: {},
@@ -334,6 +335,13 @@ export function demoApi(path: string, method: string, body: unknown): unknown {
 
   if (path === "/auth/logout") { endDemo(); return { ok: true }; }
   if (p === "/me" && method === "GET") return db.me;
+  if (p === "/notifications" && method === "GET") return { spaces: [], total: 0 };
+  if (p === "/me/notifications" && method === "PATCH") {
+    Object.assign(db.me, must(parseNotificationSettings(body)));
+    return done({ ok: true });
+  }
+  if (p === "/me/password" && method === "POST") fail(400, "The test account has no password. Create a real account to set one.");
+  if (p === "/me/sessions/revoke-others" && method === "POST") return { ended: 0 };
   if (p === "/me/avatar" && method === "POST") {
     const dataUrl = (body as { data_url?: unknown } | undefined)?.data_url;
     if (typeof dataUrl !== "string" || !dataUrl.startsWith("data:image/jpeg;base64,")) fail(400, "This photo can't be used. Try another one.");
