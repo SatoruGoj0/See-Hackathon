@@ -4,10 +4,10 @@ import { deleteCookie, getCookie, setCookie } from "hono/cookie";
 import { createHash, randomBytes, randomUUID } from "node:crypto";
 import type pg from "pg";
 import {
+  cleanText,
   isFeedScope,
   isMode,
   LIMITS,
-  normalizeCity,
   normalizeIntentions,
   PAGE,
   parseComment,
@@ -17,8 +17,11 @@ import {
   parseNewPassword,
   parseCursor,
   parseLimit,
+  parseMatchRequest,
+  parseMeetupRsvp,
   parseMessage,
   parseNewGame,
+  parseNewMeetup,
   parseNewPost,
   parseProfilePatch,
   parseRegistration,
@@ -27,21 +30,26 @@ import {
   cleanText,
   type Result,
 } from "../../shared/validation.ts";
-import { bioAad, decrypt, decryptPacked, encrypt, encryptPacked, messageAad, type KeyRing } from "./crypto.ts";
-import { logMailer, resetPasswordMessage, verifyEmailMessage, type Mailer } from "./email.ts";
-import { AttemptLimiter } from "./limiter.ts";
-import { hashPassword, verifyPassword } from "./passwords.ts";
+import { createChatClient, createMatchingClient } from "./clients.ts";
+import type { ChatServiceConfig, RemoteServiceConfig } from "./config.ts";
+import { createDb } from "./db.ts";
+import { createInternalRoutes } from "./internal.ts";
 
 export type AppConfig = {
   pool: pg.Pool;
   /** Public URL of the site, e.g. https://app.getseeapp.com */
   appUrl: string;
-  keys: KeyRing;
+  /** Additional browser origins (e.g. Vercel / Lovable) permitted to call this API. */
+  allowedOrigins?: string[];
   google?: { clientId: string; clientSecret: string };
   /** Sends emails (Resend in production). Without it, emails are printed to the log. */
   mailer?: Mailer;
   sessionDays?: number;
-  /** Lets tests replace calls to Google. */
+  /** Shared secret for Matching Engine VPS and Chat VPS calling /api/internal/*. */
+  internalApiKey?: string | null;
+  matching?: RemoteServiceConfig;
+  chat?: ChatServiceConfig;
+  /** Lets tests replace external HTTP calls (Google OAuth, Matching, Chat). */
   fetch?: typeof fetch;
 };
 
@@ -60,26 +68,20 @@ const activeMember = (a = "") => {
 /** Only a hash of each session token is stored, so a copy of the database can't be used to sign in. */
 export const hashToken = (token: string) => createHash("sha256").update(token).digest("hex");
 
-/** SQL for a row's page cursor (see parseCursor in shared/validation.ts). */
-const cursorSql = (alias: string) =>
-  `to_char(${alias}.created_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"') || '~' || ${alias}.id`;
-
-/** A stable avatar colour per person. */
-const hueOf = (id: string) => [...id].reduce((h, ch) => (h * 31 + ch.charCodeAt(0)) % 360, 7);
-
-const interestSlug = (label: string) => label.toLocaleLowerCase().replace(/\s+/g, "-");
-
-/** Database message types ↔ chat message kinds the app shows. */
-const kindOf = (messageType: string) => (messageType === "icebreaker" ? "guide" : messageType === "intro" ? "intro" : "text");
-
 export function createApp(cfg: AppConfig) {
   const appUrl = cfg.appUrl.replace(/\/+$/, "");
   const appOrigin = new URL(appUrl).origin;
+  const allowedOrigins = new Set([appOrigin, ...(cfg.allowedOrigins ?? [])]);
   const secure = appUrl.startsWith("https://");
   const sessionDays = cfg.sessionDays ?? 30;
   const http = cfg.fetch ?? fetch;
-  const mailer = cfg.mailer ?? logMailer;
-  const q = <T extends pg.QueryResultRow = any>(text: string, params: unknown[] = []) => cfg.pool.query<T>(text, params);
+
+  const db = createDb(cfg.pool);
+  const matching = createMatchingClient(cfg.matching ?? { url: null, apiKey: null, timeoutMs: 5_000 }, http);
+  const chat = createChatClient(
+    cfg.chat ?? { url: null, wsUrl: null, apiKey: null, timeoutMs: 5_000, proxyMessages: false },
+    http,
+  );
 
   // Failed sign-ins: 10 per email and 30 per IP in 15 minutes. Sign-ups: 10 per IP per hour.
   const loginByEmail = new AttemptLimiter(10, 15 * 60_000);
@@ -110,174 +112,77 @@ export function createApp(cfg: AppConfig) {
 
   app.use("*", bodyLimit({ maxSize: 64 * 1024, onError: (c) => c.json({ error: "Request too large" }, 413) }));
 
-  // Requests that change data must come from our own site (protection against CSRF).
+  // CORS + CSRF protection: browser requests from configured app origins get CORS headers;
+  // state-changing requests from unknown origins are rejected with 403.
   app.use("*", async (c, next) => {
-    if (c.req.method !== "GET" && c.req.method !== "HEAD") {
-      const origin = c.req.header("origin");
-      if (origin && origin !== appOrigin) return c.json({ error: "forbidden" }, 403);
+    const origin = c.req.header("origin");
+    const isAllowedOrigin = !origin || allowedOrigins.has(origin);
+
+    if (origin && isAllowedOrigin) {
+      c.header("Access-Control-Allow-Origin", origin);
+      c.header("Access-Control-Allow-Credentials", "true");
+      c.header("Access-Control-Allow-Methods", "GET,POST,PATCH,DELETE,OPTIONS");
+      c.header("Access-Control-Allow-Headers", "Content-Type,Authorization,x-internal-key");
+      c.header("Vary", "Origin");
     }
+
+    if (c.req.method === "OPTIONS") {
+      return isAllowedOrigin ? c.body(null, 204) : c.json({ error: "forbidden" }, 403);
+    }
+
+    if (
+      c.req.method !== "GET" &&
+      c.req.method !== "HEAD" &&
+      !c.req.path.startsWith("/api/internal/") &&
+      !isAllowedOrigin
+    ) {
+      return c.json({ error: "forbidden" }, 403);
+    }
+
     return next();
   });
 
   // An id that isn't a valid uuid gets a 404 right away, before it reaches the database.
   app.use("*", async (c, next) => {
     const parts = c.req.path.split("/");
-    const i = parts.findIndex((p) => p === "posts" || p === "spaces" || p === "games");
+    const i = parts.findIndex((p) => p === "posts" || p === "spaces" || p === "games" || p === "meetups");
     const id = i >= 0 ? parts[i + 1] : undefined;
     if (id && !UUID_RE.test(id)) return c.json({ error: "not found" }, 404);
     return next();
   });
 
+  // ---------- Health & Public Service Config ----------
   app.get("/health", async (c) => {
-    await q("SELECT 1");
-    return c.json({ ok: true });
+    await db.ping();
+    return c.json({
+      ok: true,
+      services: {
+        matching: { configured: matching.isConfigured },
+        chat: { configured: chat.isConfigured },
+      },
+    });
   });
 
-  // ---------- Sessions ----------
-  async function startSession(c: C, userId: string) {
-    const token = randomBytes(32).toString("hex");
-    await q(`INSERT INTO sessions (token_hash, user_id, expires_at) VALUES ($1, $2, now() + make_interval(days => $3))`, [hashToken(token), userId, sessionDays]);
-    setCookie(c, SESSION_COOKIE, token, { httpOnly: true, secure, sameSite: "Lax", path: "/", maxAge: 60 * 60 * 24 * sessionDays });
-  }
+  app.get("/config", (c) =>
+    c.json({
+      matchingConfigured: matching.isConfigured,
+      chatConfigured: chat.isConfigured,
+      chatWsUrl: chat.wsUrl,
+    }),
+  );
 
-  // ---------- Email links ----------
-  type Purpose = "verify_email" | "reset_password";
-  const LINK_MINUTES: Record<Purpose, number> = { verify_email: 24 * 60, reset_password: 60 };
+  // ---------- Internal Service-to-Service Routes (Matching VPS & Chat VPS) ----------
+  app.route(
+    "/internal",
+    createInternalRoutes({
+      db,
+      internalApiKey: cfg.internalApiKey ?? null,
+      matching,
+      chat,
+    }),
+  );
 
-  /** Creates a one-time link token. Older unused links of the same kind stop working. */
-  async function issueToken(userId: string, email: string, purpose: Purpose) {
-    const token = randomBytes(32).toString("hex");
-    await q(`UPDATE email_tokens SET used_at = now() WHERE user_id = $1 AND purpose = $2 AND used_at IS NULL`, [userId, purpose]);
-    await q(
-      `INSERT INTO email_tokens (token_hash, user_id, purpose, email, expires_at) VALUES ($1, $2, $3, $4, now() + make_interval(mins => $5))`,
-      [hashToken(token), userId, purpose, email, LINK_MINUTES[purpose]],
-    );
-    return token;
-  }
-
-  /** Marks a link as used and returns its user, or null if it's unknown, used, expired or the email changed. */
-  async function useToken(token: unknown, purpose: Purpose): Promise<string | null> {
-    if (!isEmailToken(token)) return null;
-    const { rows } = await q<{ user_id: string }>(
-      `UPDATE email_tokens t SET used_at = now()
-       FROM users u
-       WHERE t.token_hash = $1 AND t.purpose = $2 AND t.used_at IS NULL AND t.expires_at > now()
-         AND u.id = t.user_id AND lower(u.email) = lower(t.email) AND u.is_active AND NOT u.is_deleted
-       RETURNING t.user_id`,
-      [hashToken(token), purpose],
-    );
-    return rows[0]?.user_id ?? null;
-  }
-
-  async function sendVerification(userId: string, email: string) {
-    const token = await issueToken(userId, email, "verify_email");
-    await mailer(verifyEmailMessage(email, `${appUrl}/verify-email?token=${token}`));
-  }
-
-  // ---------- Email and password ----------
-  app.post("/auth/register", async (c) => {
-    const ip = ipOf(c);
-    if (signupByIp.blocked(ip)) return c.json({ error: "Too many sign-ups from here. Try again in an hour." }, 429);
-    const parsed = parseRegistration(await body(c));
-    if (!parsed.ok) return bad(c, parsed);
-    const { email, password, display_name } = parsed.value;
-
-    const { rows: existing } = await q<{ has_google: boolean }>(
-      `SELECT google_sub IS NOT NULL AS has_google FROM users WHERE lower(email) = $1`,
-      [email],
-    );
-    if (existing[0]) {
-      return c.json({ error: existing[0].has_google
-        ? "This email signs in with Google. Use Continue with Google."
-        : "An account with this email already exists. Sign in instead." }, 409);
-    }
-    signupByIp.fail(ip);
-    const hash = await hashPassword(password);
-    const { rows } = await q<{ id: string }>(
-      `INSERT INTO users (email, password_hash, display_name) VALUES ($1, $2, $3)
-       ON CONFLICT DO NOTHING RETURNING id`,
-      [email, hash, display_name],
-    );
-    if (!rows[0]) return c.json({ error: "An account with this email already exists. Sign in instead." }, 409);
-    await startSession(c, rows[0].id);
-    // A failed email doesn't block sign-up: the app offers to send the link again.
-    await sendVerification(rows[0].id, email).catch((e) => console.error("Confirmation email failed", e));
-    return c.json({ onboarded: false });
-  });
-
-  app.post("/auth/login", async (c) => {
-    const parsed = parseCredentials(await body(c));
-    if (!parsed.ok) return bad(c, parsed);
-    const { email, password } = parsed.value;
-    const ip = ipOf(c);
-    if (loginByEmail.blocked(email) || loginByIp.blocked(ip)) {
-      return c.json({ error: "Too many attempts. Try again in 15 minutes." }, 429);
-    }
-    const { rows } = await q<{ id: string; password_hash: string | null; onboarded: boolean }>(
-      `SELECT id, password_hash, onboarded FROM users
-       WHERE lower(email) = $1 AND is_active AND NOT is_deleted AND NOT is_demo`,
-      [email],
-    );
-    const user = rows[0];
-    // verifyPassword takes the same time whether or not the account exists.
-    if (!(await verifyPassword(password, user?.password_hash ?? null)) || !user) {
-      loginByEmail.fail(email);
-      loginByIp.fail(ip);
-      return c.json({ error: "Wrong email or password" }, 401);
-    }
-    loginByEmail.reset(email);
-    await startSession(c, user.id);
-    return c.json({ onboarded: user.onboarded });
-  });
-
-  app.post("/auth/verify-email", async (c) => {
-    const { token } = (await body(c)) as { token?: unknown };
-    const userId = await useToken(token, "verify_email");
-    if (!userId) return c.json({ error: "This link is invalid or has expired. Sign in and send a new one." }, 400);
-    await q(`UPDATE users SET email_verified_at = COALESCE(email_verified_at, now()), updated_at = now() WHERE id = $1`, [userId]);
-    return c.json({ ok: true });
-  });
-
-  /** Always answers the same, so it can't be used to find out which emails have accounts. */
-  app.post("/auth/forgot-password", async (c) => {
-    const email = normalizeEmail(((await body(c)) as { email?: unknown }).email);
-    if (!email) return c.json({ error: "Enter a valid email" }, 400);
-    const ip = ipOf(c);
-    if (resetByEmail.blocked(email) || resetByIp.blocked(ip)) return c.json({ ok: true });
-    resetByEmail.fail(email);
-    resetByIp.fail(ip);
-    const { rows } = await q<{ id: string; email: string }>(
-      `SELECT id, email FROM users WHERE lower(email) = $1 AND is_active AND NOT is_deleted AND NOT is_demo`,
-      [email],
-    );
-    const user = rows[0];
-    if (user) {
-      const token = await issueToken(user.id, user.email, "reset_password");
-      await mailer(resetPasswordMessage(user.email, `${appUrl}/reset-password?token=${token}`))
-        .catch((e) => console.error("Reset email failed", e));
-    }
-    return c.json({ ok: true });
-  });
-
-  /** Sets a new password from an email link. The inbox is proven, so the email counts as confirmed; old sessions end. */
-  app.post("/auth/reset-password", async (c) => {
-    const input = (await body(c)) as { token?: unknown; password?: unknown };
-    const password = parseNewPassword(input.password);
-    if (!password.ok) return bad(c, password);
-    const userId = await useToken(input.token, "reset_password");
-    if (!userId) return c.json({ error: "This link is invalid or has expired. Ask for a new one." }, 400);
-    await q(
-      `UPDATE users SET password_hash = $2, email_verified_at = COALESCE(email_verified_at, now()), updated_at = now() WHERE id = $1`,
-      [userId, await hashPassword(password.value)],
-    );
-    await q(`UPDATE sessions SET revoked_at = now() WHERE user_id = $1 AND revoked_at IS NULL`, [userId]);
-    loginByEmail.reset((await q<{ email: string }>(`SELECT lower(email) AS email FROM users WHERE id = $1`, [userId])).rows[0]!.email);
-    const { rows } = await q<{ onboarded: boolean }>(`SELECT onboarded FROM users WHERE id = $1`, [userId]);
-    await startSession(c, userId);
-    return c.json({ onboarded: rows[0]?.onboarded ?? false });
-  });
-
-  // ---------- Google ----------
+  // ---------- Google OAuth ----------
   app.get("/auth/google", (c) => {
     if (!cfg.google) return c.json({ error: "Google sign-in is not configured" }, 503);
     const state = randomBytes(16).toString("hex");
@@ -320,15 +225,25 @@ export function createApp(cfg: AppConfig) {
         signal: AbortSignal.timeout(10_000),
       });
       if (!infoRes.ok) return fail();
-      const info = (await infoRes.json()) as { sub?: string; email?: string; email_verified?: boolean; name?: string; picture?: string };
-      const email = info.email?.trim().toLowerCase();
-      if (!info.sub || !email || info.email_verified !== true) return fail();
+      const info = (await infoRes.json()) as { sub?: string; email?: string; name?: string; picture?: string };
+      if (!info.sub) return fail();
 
-      const userId = await googleAccount(info.sub, email, cleanText(info.name, LIMITS.displayName) || email.split("@")[0]!, info.picture ?? null);
-      if (!userId) return fail();
-      const { rows } = await q<{ onboarded: boolean }>(`SELECT onboarded FROM users WHERE id = $1`, [userId]);
-      await startSession(c, userId);
-      return c.redirect(`${appUrl}${rows[0]?.onboarded ? "/app" : "/onboarding"}`);
+      const user = await db.upsertGoogleUser({
+        googleSub: info.sub,
+        email: info.email,
+        name: info.name,
+        picture: info.picture,
+      });
+      const token = randomBytes(32).toString("hex");
+      await db.createSession(hashToken(token), user.id, sessionDays);
+      setCookie(c, SESSION_COOKIE, token, {
+        httpOnly: true,
+        secure,
+        sameSite: "Lax",
+        path: "/",
+        maxAge: 60 * 60 * 24 * sessionDays,
+      });
+      return c.redirect(`${appUrl}${user.onboarded ? "/app" : "/onboarding"}`);
     } catch (error) {
       console.error("Google sign-in failed", error);
       return fail();
@@ -376,136 +291,63 @@ export function createApp(cfg: AppConfig) {
 
   app.post("/auth/logout", async (c) => {
     const token = getCookie(c, SESSION_COOKIE);
-    if (token) await q(`UPDATE sessions SET revoked_at = now() WHERE token_hash = $1 AND revoked_at IS NULL`, [hashToken(token)]);
+    if (token) await db.deleteSession(hashToken(token));
     deleteCookie(c, SESSION_COOKIE, { path: "/" });
     return c.json({ ok: true });
   });
 
   // ---------- Auth guard ----------
   app.use("*", async (c, next) => {
-    if (c.req.path.startsWith("/api/auth/")) return next();
+    if (c.req.path.startsWith("/api/auth/") || c.req.path.startsWith("/api/internal/")) return next();
     const token = getCookie(c, SESSION_COOKIE);
     if (!token) return c.json({ error: "unauthorized" }, 401);
-    const { rows } = await q<{ user_id: string }>(
-      `SELECT s.user_id FROM sessions s JOIN users u ON u.id = s.user_id
-       WHERE s.token_hash = $1 AND s.revoked_at IS NULL AND s.expires_at > now() AND u.is_active AND NOT u.is_deleted`,
-      [hashToken(token)],
-    );
-    if (!rows[0]) return c.json({ error: "unauthorized" }, 401);
-    c.set("userId", rows[0].user_id);
+    const userId = await db.getSessionUserId(hashToken(token));
+    if (!userId) return c.json({ error: "unauthorized" }, 401);
+    c.set("userId", userId);
     return next();
   });
 
-  // ---------- Helpers ----------
-  /** Membership of an active member, with the room of the Space's chat. */
-  async function membership(groupId: string, userId: string) {
-    const { rows } = await q<{ cleared_at: Date | null; room_id: string | null }>(
-      `SELECT m.cleared_at, r.id AS room_id
-       FROM group_members m LEFT JOIN chat_rooms r ON r.group_id = m.group_id AND NOT r.is_deleted
-       WHERE m.group_id = $1 AND m.user_id = $2 AND ${activeMember("m")}`,
-      [groupId, userId],
-    );
-    return rows[0] ?? null;
-  }
-
-  /** A post is in the user's feeds when its mode is one of their intentions, or they wrote it. */
-  async function canSeePost(postId: string, userId: string) {
-    const { rowCount } = await q(
-      `SELECT 1 FROM posts p JOIN users u ON u.id = $2
-       WHERE p.id = $1 AND NOT p.is_deleted AND (p.mode = ANY(u.intentions) OR p.author_id = u.id)`,
-      [postId, userId],
-    );
-    return (rowCount ?? 0) > 0;
-  }
-
-  /** Name and avatar for the people referenced by a response. */
-  async function authorsFor(ids: Iterable<string | null>) {
-    const list = [...new Set([...ids].filter((x): x is string => !!x))];
-    if (!list.length) return [];
-    const { rows } = await q<{ id: string; display_name: string; avatar_url: string | null; is_demo: boolean }>(
-      `SELECT id, display_name, avatar_url, is_demo FROM users WHERE id = ANY($1::uuid[])`,
-      [list],
-    );
-    return rows.map((r) => ({ id: r.id, name: r.display_name || "SEE member", initials: null, avatar_url: r.avatar_url, hue: hueOf(r.id), is_demo: r.is_demo }));
-  }
-
-  async function postMessage(roomId: string, senderId: string, messageType: "text" | "icebreaker" | "intro", text: string) {
-    const id = randomUUID();
-    const e = encrypt(cfg.keys, text, messageAad(roomId, id));
-    await q(
-      `INSERT INTO messages (id, room_id, sender_id, sender_type, message_type, body_encrypted, encryption_iv, encryption_tag, encryption_key_id)
-       VALUES ($1, $2, $3, 'user', $4, $5, $6, $7, $8)`,
-      [id, roomId, senderId, messageType, e.body, e.iv, e.tag, e.keyId],
-    );
-    return id;
-  }
-
-  async function readBio(userId: string): Promise<string | null> {
-    const { rows } = await q<{ bio_encrypted: Buffer | null; bio_key_id: number | null }>(
-      `SELECT bio_encrypted, bio_key_id FROM users WHERE id = $1`,
-      [userId],
-    );
-    return decryptPacked(cfg.keys, rows[0]?.bio_encrypted ?? null, rows[0]?.bio_key_id ?? null, bioAad(userId));
-  }
-
   /**
-   * Spaces are created by the matching service. The first time the app sees the user in a Space
-   * (an active membership without their intro there), it posts the intro, if they wrote one,
-   * as their first message, as promised during onboarding.
+   * Assigns Spaces after onboarding or profile updates:
+   * calls the external Matching Engine VPS when configured, and falls back to local demo Space
+   * assignment if no external engine is configured or no match is returned yet.
    */
-  async function postPendingIntros(userId: string) {
-    const { rows: rooms } = await q<{ room_id: string }>(
-      `SELECT r.id AS room_id
-       FROM group_members m JOIN chat_rooms r ON r.group_id = m.group_id AND NOT r.is_deleted
-       WHERE m.user_id = $1 AND ${activeMember("m")}
-         AND NOT EXISTS (SELECT 1 FROM messages x WHERE x.room_id = r.id AND x.sender_id = $1 AND x.message_type = 'intro')`,
-      [userId],
-    );
-    if (!rooms.length) return;
-    const intro = (await readBio(userId))?.trim();
-    if (!intro) return;
-    for (const r of rooms) await postMessage(r.room_id, userId, "intro", intro.slice(0, LIMITS.message));
-  }
-
-  async function setInterests(userId: string, labels: string[]) {
-    const ids: number[] = [];
-    for (const label of labels) {
-      const slug = interestSlug(label);
-      await q(`INSERT INTO interests (slug, label, category) VALUES ($1, $2, 'user') ON CONFLICT (slug) DO NOTHING`, [slug, label]);
-      const { rows } = await q<{ id: number }>(`SELECT id FROM interests WHERE slug = $1`, [slug]);
-      ids.push(rows[0]!.id);
+  async function assignSpacesForUser(userId: string) {
+    if (matching.isConfigured) {
+      const user = await db.getUserById(userId);
+      if (user) {
+        const res = await matching.requestMatch(user);
+        if (res.ok && Array.isArray(res.data.spaces) && res.data.spaces.length > 0) {
+          for (const proposal of res.data.spaces) {
+            if (!proposal.name || !isMode(proposal.mode) || !Array.isArray(proposal.memberIds)) continue;
+            const created = await db.createSpace({
+              name: cleanText(proposal.name, 120) || "SEE Space",
+              mode: proposal.mode,
+              description: cleanText(proposal.description, 500),
+              memberIds: proposal.memberIds,
+              matchScore: proposal.matchScore ?? null,
+              matchReasons: proposal.matchReasons ?? [],
+              welcomeMessage: proposal.welcomeMessage ?? null,
+            });
+            await chat
+              .syncSpace({ id: created.space.id, name: created.space.name, mode: created.space.mode }, created.addedMemberIds)
+              .catch(() => {});
+          }
+          return;
+        }
+        // If the external engine already matched existing Spaces in the shared DB, keep them;
+        // otherwise fall back to demo Spaces so newly onboarded users aren't stranded.
+        const current = await db.listUserSpaces(userId);
+        if (current.length > 0) return;
+      }
     }
-    await q(`UPDATE user_interests SET is_deleted = NOT (interest_id = ANY($2::int[])) WHERE user_id = $1`, [userId, ids]);
-    for (const id of ids) {
-      await q(
-        `INSERT INTO user_interests (user_id, interest_id) VALUES ($1, $2)
-         ON CONFLICT (user_id, interest_id) DO UPDATE SET is_deleted = FALSE`,
-        [userId, id],
-      );
-    }
+    await db.assignDemoSpaces(userId);
   }
 
   // ---------- Profile ----------
   app.get("/me", async (c) => {
-    const { rows } = await q(
-      `SELECT u.id, u.email, u.display_name, u.avatar_url, to_char(u.birth_date, 'YYYY-MM-DD') AS birth_date,
-              u.is_student, u.university, u.intentions, u.city, u.connect_internationally, u.onboarded,
-              u.space_tour_done, u.password_hash IS NOT NULL AS has_password, u.google_sub IS NOT NULL AS has_google,
-              u.email_verified_at IS NOT NULL AS email_verified,
-              COALESCE((SELECT array_agg(i.label ORDER BY i.label) FROM user_interests ui JOIN interests i ON i.id = ui.interest_id
-                        WHERE ui.user_id = u.id AND NOT ui.is_deleted), '{}') AS interests
-       FROM users u WHERE u.id = $1`,
-      [uid(c)],
-    );
-    const me = rows[0];
-    if (!me) return c.json({ error: "unauthorized" }, 401);
-    return c.json({
-      ...me,
-      bio: await readBio(uid(c)),
-      intentions: normalizeIntentions(me.intentions),
-      city: normalizeCity(me.city),
-      connect_internationally: internationalOptIn(me.connect_internationally),
-    });
+    const me = await db.getUserById(uid(c));
+    return me ? c.json(me) : c.json({ error: "unauthorized" }, 401);
   });
 
   app.post("/me/verify-email/resend", async (c) => {
@@ -524,41 +366,31 @@ export function createApp(cfg: AppConfig) {
   app.patch("/me", async (c) => {
     const parsed = parseProfilePatch(await body(c));
     if (!parsed.ok) return bad(c, parsed);
-    const { bio, interests, ...fields } = parsed.value;
-    const me = uid(c);
-
-    if (fields.onboarded) {
-      const { rows } = await q<{ birth_date: string | null }>(`SELECT birth_date FROM users WHERE id = $1`, [me]);
-      if (!fields.birth_date && !rows[0]?.birth_date) return c.json({ error: "Enter your date of birth" }, 400);
-    }
-
-    // Column names come from parseProfilePatch's fixed list, never straight from the request.
-    const sets: string[] = [];
-    const vals: unknown[] = [];
-    for (const [col, v] of Object.entries(fields)) {
-      vals.push(v);
-      sets.push(`${col} = $${vals.length}`);
-    }
-    if (bio !== undefined) {
-      const enc = bio ? encryptPacked(cfg.keys, bio, bioAad(me)) : null;
-      vals.push(enc?.packed ?? null, enc?.keyId ?? null);
-      sets.push(`bio_encrypted = $${vals.length - 1}`, `bio_key_id = $${vals.length}`);
-    }
-    if (sets.length) {
-      vals.push(me);
-      await q(`UPDATE users SET ${sets.join(", ")}, updated_at = now() WHERE id = $${vals.length}`, vals);
-    }
-    if (interests) await setInterests(me, interests);
-
+    const { onboarded } = await db.updateUserProfile(uid(c), parsed.value);
+    if (onboarded) await assignSpacesForUser(uid(c));
     return c.json({ ok: true });
   });
 
+  // ---------- Matching Queue ----------
+  app.post("/matching/request", async (c) => {
+    const parsed = parseMatchRequest(await body(c));
+    if (!parsed.ok) return bad(c, parsed);
+    const me = await db.getUserById(uid(c));
+    if (!me) return c.json({ error: "unauthorized" }, 401);
+    if (!normalizeIntentions(me.intentions).includes(parsed.value.mode)) {
+      return c.json({ error: "Choose this intention in your profile first" }, 403);
+    }
+    const request = await db.upsertMatchRequest(uid(c), parsed.value.mode, {
+      minGroupSize: parsed.value.min_group_size,
+      maxGroupSize: parsed.value.max_group_size,
+    });
+    if (matching.isConfigured) {
+      await matching.requestMatch(me, { mode: parsed.value.mode }).catch(() => {});
+    }
+    return c.json({ ok: true, request, matchingConfigured: matching.isConfigured });
+  });
+
   // ---------- Feeds ----------
-  /**
-   * GET /posts?mode=friendship&scope=in&before=<cursor>&limit=20
-   * scope "in": posts by people in the user's Spaces (and the user); "out": everyone else.
-   * Returns { items, authors, next } where next is the cursor for the following (older) page.
-   */
   app.get("/posts", async (c) => {
     const mode = c.req.query("mode");
     const scope = c.req.query("scope") ?? "in";
@@ -567,53 +399,26 @@ export function createApp(cfg: AppConfig) {
     const before = c.req.query("before") ? parseCursor(c.req.query("before")) : null;
     if (c.req.query("before") && (!before || !UUID_RE.test(before.id))) return c.json({ error: "bad cursor" }, 400);
 
-    const { rows } = await q(
-      `WITH me AS (SELECT id, intentions FROM users WHERE id = $1),
-       my_groups AS (SELECT group_id FROM group_members WHERE user_id = $1 AND ${activeMember()}),
-       net AS (SELECT user_id FROM group_members WHERE group_id IN (SELECT group_id FROM my_groups) AND ${activeMember()}
-               UNION SELECT $1::uuid)
-       SELECT p.id, p.mode, p.author_id AS user_id, p.tag, p.body, p.created_at, ${cursorSql("p")} AS cursor,
-         (SELECT count(*)::int FROM post_likes l WHERE l.post_id = p.id AND NOT l.is_deleted) AS like_count,
-         EXISTS (SELECT 1 FROM post_likes l WHERE l.post_id = p.id AND l.user_id = $1 AND NOT l.is_deleted) AS liked,
-         COALESCE((SELECT json_agg(json_build_object('id', cm.id, 'user_id', cm.author_id, 'body', cm.body, 'created_at', cm.created_at) ORDER BY cm.created_at)
-                   FROM post_comments cm WHERE cm.post_id = p.id AND NOT cm.is_deleted), '[]') AS comments
-       FROM posts p JOIN users a ON a.id = p.author_id AND NOT a.is_deleted, me
-       WHERE NOT p.is_deleted AND p.mode = $2
-         AND (p.mode = ANY(me.intentions) OR p.author_id = me.id)
-         AND (p.author_id IN (SELECT user_id FROM net)) = $3
-         AND ($4::timestamptz IS NULL OR (p.created_at, p.id) < ($4::timestamptz, $5::uuid))
-       ORDER BY p.created_at DESC, p.id DESC
-       LIMIT $6`,
-      [uid(c), mode, scope === "in", before?.ts ?? null, before?.id ?? null, limit + 1],
-    );
-    const items = rows.slice(0, limit);
-    const authors = await authorsFor(items.flatMap((p) => [p.user_id, ...p.comments.map((cm: any) => cm.user_id)]));
-    return c.json({ items, authors, next: rows.length > limit ? items[items.length - 1]!.cursor : null });
+    return c.json(await db.listPosts({ userId: uid(c), mode, scope, before, limit }));
   });
 
   app.post("/posts", async (c) => {
     const parsed = parseNewPost(await body(c));
     if (!parsed.ok) return bad(c, parsed);
-    const { mode, body: text, tag } = parsed.value;
-    const { rows: me } = await q<{ intentions: string[] }>(`SELECT intentions FROM users WHERE id = $1`, [uid(c)]);
-    if (!normalizeIntentions(me[0]?.intentions).includes(mode)) return c.json({ error: "Choose this intention in your profile first" }, 403);
-    const { rows } = await q(`INSERT INTO posts (mode, author_id, tag, body) VALUES ($1, $2, $3, $4) RETURNING id`, [mode, uid(c), tag, text]);
-    return c.json(rows[0]);
+    const res = await db.createPost(uid(c), parsed.value);
+    if (!res.ok) return c.json({ error: res.error }, 403);
+    return c.json({ id: res.id });
   });
 
   app.delete("/posts/:id", async (c) => {
-    await q(`UPDATE posts SET is_deleted = TRUE, deleted_at = now() WHERE id = $1 AND author_id = $2 AND NOT is_deleted`, [c.req.param("id"), uid(c)]);
+    await db.deletePost(c.req.param("id"), uid(c));
     return c.json({ ok: true });
   });
 
   app.post("/posts/:id/like", async (c) => {
     const id = c.req.param("id");
-    if (!(await canSeePost(id, uid(c)))) return notFound(c);
-    await q(
-      `INSERT INTO post_likes (post_id, user_id) VALUES ($1, $2)
-       ON CONFLICT (post_id, user_id) DO UPDATE SET is_deleted = NOT post_likes.is_deleted, created_at = now()`,
-      [id, uid(c)],
-    );
+    if (!(await db.canSeePost(id, uid(c)))) return notFound(c);
+    await db.togglePostLike(id, uid(c));
     return c.json({ ok: true });
   });
 
@@ -621,8 +426,8 @@ export function createApp(cfg: AppConfig) {
     const id = c.req.param("id");
     const parsed = parseComment(await body(c));
     if (!parsed.ok) return bad(c, parsed);
-    if (!(await canSeePost(id, uid(c)))) return notFound(c);
-    await q(`INSERT INTO post_comments (post_id, author_id, body) VALUES ($1, $2, $3)`, [id, uid(c), parsed.value.body]);
+    if (!(await db.canSeePost(id, uid(c)))) return notFound(c);
+    await db.createComment(id, uid(c), parsed.value.body);
     return c.json({ ok: true });
   });
 
@@ -630,161 +435,142 @@ export function createApp(cfg: AppConfig) {
   const spaceColumns = `g.id, COALESCE(g.name, 'Your Space') AS name, g.goal_type AS mode, g.description, g.is_demo`;
 
   app.get("/spaces", async (c) => {
-    await postPendingIntros(uid(c));
-    const { rows } = await q(
-      `SELECT ${spaceColumns},
-         (SELECT count(*)::int FROM group_members m2 WHERE m2.group_id = g.id AND ${activeMember("m2")}) AS member_count
-       FROM match_groups g JOIN group_members m ON m.group_id = g.id AND m.user_id = $1 AND ${activeMember("m")}
-       WHERE NOT g.is_deleted ORDER BY g.goal_type, g.created_at`,
-      [uid(c)],
-    );
-    return c.json(rows);
+    return c.json(await db.listUserSpaces(uid(c)));
   });
 
   app.get("/spaces/:id", async (c) => {
     const id = c.req.param("id");
-    if (!(await membership(id, uid(c)))) return notFound(c);
-    await postPendingIntros(uid(c));
-    const [space, members] = await Promise.all([
-      q(`SELECT ${spaceColumns} FROM match_groups g WHERE g.id = $1`, [id]),
-      q<{ user_id: string }>(`SELECT user_id FROM group_members WHERE group_id = $1 AND ${activeMember()} ORDER BY joined_at`, [id]),
-    ]);
-    const memberIds = members.rows.map((r) => r.user_id);
-    return c.json({ space: space.rows[0], memberIds, authors: await authorsFor(memberIds) });
+    if (!(await db.isSpaceMember(id, uid(c)))) return notFound(c);
+    const data = await db.getSpaceWithMembers(id);
+    return data ? c.json(data) : notFound(c);
   });
 
   /** Leave a Space on your own. The row stays with member_status = 'left', so you're not added back. */
   app.post("/spaces/:id/leave", async (c) => {
-    const res = await q(
-      `UPDATE group_members SET member_status = 'left', left_at = now() WHERE group_id = $1 AND user_id = $2 AND ${activeMember()}`,
-      [c.req.param("id"), uid(c)],
-    );
-    return res.rowCount ? c.json({ ok: true }) : notFound(c);
+    const id = c.req.param("id");
+    const left = await db.removeMemberFromSpace(id, uid(c));
+    if (!left) return notFound(c);
+    await Promise.allSettled([
+      matching.notifySpaceLeft(id, uid(c)),
+      chat.notifyMemberLeft(id, uid(c)),
+    ]);
+    return c.json({ ok: true });
   });
 
   /** Clear the chat history for yourself only. Other members still see every message. */
   app.post("/spaces/:id/clear", async (c) => {
-    const res = await q(
-      `UPDATE group_members SET cleared_at = now() WHERE group_id = $1 AND user_id = $2 AND ${activeMember()}`,
-      [c.req.param("id"), uid(c)],
-    );
-    return res.rowCount ? c.json({ ok: true }) : notFound(c);
+    const cleared = await db.clearSpaceChatForUser(c.req.param("id"), uid(c));
+    return cleared ? c.json({ ok: true }) : notFound(c);
   });
 
   // ---------- Messenger ----------
-  /**
-   * GET /spaces/:id/messages            newest page
-   * GET /spaces/:id/messages?before=... older page
-   * GET /spaces/:id/messages?after=...  messages newer than the cursor. Also re-sends the last
-   *                                     5 seconds, so nothing saved a moment late is missed;
-   *                                     the app drops the duplicates.
-   * Items are oldest first. Only the main chat (no thread replies). Bodies are decrypted here.
-   */
   app.get("/spaces/:id/messages", async (c) => {
     const id = c.req.param("id");
     const beforeRaw = c.req.query("before");
     const afterRaw = c.req.query("after");
     const before = beforeRaw ? parseCursor(beforeRaw) : null;
     const after = afterRaw ? parseCursor(afterRaw) : null;
-    if ((beforeRaw && (!before || !UUID_RE.test(before.id))) || (afterRaw && !after)) return c.json({ error: "bad cursor" }, 400);
+    if ((beforeRaw && (!before || !UUID_RE.test(before.id))) || (afterRaw && !after)) {
+      return c.json({ error: "bad cursor" }, 400);
+    }
     const limit = parseLimit(c.req.query("limit"), PAGE.messages, PAGE.messagesMax);
 
-    const member = await membership(id, uid(c));
-    if (!member?.room_id) return notFound(c);
-    const columns = `m.id, m.sender_id, m.sender_type, m.message_type, m.body_encrypted, m.encryption_iv, m.encryption_tag,
-                     m.encryption_key_id, m.created_at, ${cursorSql("m")} AS cursor`;
-    const visible = `m.room_id = $1 AND NOT m.is_deleted AND m.thread_root_id IS NULL AND ($2::timestamptz IS NULL OR m.created_at > $2)`;
-
-    let rows: any[];
-    if (after) {
-      ({ rows } = await q(
-        `SELECT ${columns} FROM messages m WHERE ${visible} AND m.created_at >= $3::timestamptz - interval '5 seconds'
-         ORDER BY m.created_at ASC, m.id ASC LIMIT $4`,
-        [member.room_id, member.cleared_at, after.ts, limit + 1],
-      ));
-    } else {
-      ({ rows } = await q(
-        `SELECT ${columns} FROM messages m WHERE ${visible}
-           AND ($3::timestamptz IS NULL OR (m.created_at, m.id) < ($3::timestamptz, $4::uuid))
-         ORDER BY m.created_at DESC, m.id DESC LIMIT $5`,
-        [member.room_id, member.cleared_at, before?.ts ?? null, before?.id ?? null, limit + 1],
-      ));
+    if (chat.isConfigured && chat.proxyMessages) {
+      if (!(await db.isSpaceMember(id, me))) return notFound(c);
+      const remote = await chat.fetchMessages(id, { userId: me, before: beforeRaw, after: afterRaw, limit });
+      if (remote?.ok) return c.json(remote.data);
     }
-    const hasMore = rows.length > limit;
-    const page = rows.slice(0, limit);
-    if (!after) page.reverse();
-    const items = page.map((m) => ({
-      id: m.id,
-      space_id: id,
-      user_id: m.sender_type === "user" ? m.sender_id : null,
-      kind: kindOf(m.message_type),
-      body: decrypt(cfg.keys, { body: m.body_encrypted, iv: m.encryption_iv, tag: m.encryption_tag, keyId: m.encryption_key_id }, messageAad(member.room_id!, m.id))
-        ?? "This message can't be shown.",
-      created_at: m.created_at,
-      cursor: m.cursor,
-    }));
-    return c.json({ items, authors: await authorsFor(items.map((m) => m.user_id)), hasMore });
+
+    const page = await db.getSpaceMessages({ spaceId: id, userId: me, before, after, limit });
+    return page ? c.json(page) : notFound(c);
   });
 
   app.post("/spaces/:id/messages", async (c) => {
-    const member = await membership(c.req.param("id"), uid(c));
-    if (!member?.room_id) return notFound(c);
+    const id = c.req.param("id");
+    if (!(await db.isSpaceMember(id, uid(c)))) return notFound(c);
     const parsed = parseMessage(await body(c));
     if (!parsed.ok) return bad(c, parsed);
-    const id = await postMessage(member.room_id, uid(c), parsed.value.kind === "guide" ? "icebreaker" : "text", parsed.value.body);
-    return c.json({ id });
+    const message = await db.createMessage({
+      spaceId: id,
+      userId: uid(c),
+      kind: parsed.value.kind,
+      body: parsed.value.body,
+    });
+    if (chat.isConfigured) {
+      await chat.publishMessage(id, message).catch(() => {});
+    }
+    return c.json({ id: message.id });
   });
 
   // ---------- Games ----------
   app.get("/spaces/:id/games", async (c) => {
     const id = c.req.param("id");
     const me = uid(c);
-    if (!(await membership(id, me))) return notFound(c);
-    const { rows } = await q(
-      `SELECT g.id, g.author_id AS user_id, g.type, g.options, g.revealed, g.created_at,
-         CASE WHEN g.revealed OR g.author_id = $2 THEN g.lie_index END AS lie_index,
-         COALESCE((SELECT json_agg(json_build_object('user_id', v.user_id, 'choice', v.choice))
-                   FROM game_votes v WHERE v.game_id = g.id AND NOT v.is_deleted), '[]') AS votes
-       FROM games g WHERE g.group_id = $1 AND NOT g.is_deleted ORDER BY g.created_at DESC LIMIT 30`,
-      [id, me],
-    );
-    return c.json({ items: rows, authors: await authorsFor(rows.map((g) => g.user_id)) });
+    if (!(await db.isSpaceMember(id, me))) return notFound(c);
+    return c.json(await db.listSpaceGames(id, me));
   });
 
   app.post("/spaces/:id/games", async (c) => {
     const id = c.req.param("id");
-    if (!(await membership(id, uid(c)))) return notFound(c);
+    if (!(await db.isSpaceMember(id, uid(c)))) return notFound(c);
     const parsed = parseNewGame(await body(c));
     if (!parsed.ok) return bad(c, parsed);
     const g = parsed.value;
-    await q(
-      `INSERT INTO games (group_id, author_id, type, options, lie_index) VALUES ($1, $2, $3, $4, $5)`,
-      [id, uid(c), g.type, g.options, g.type === "two_truths" ? g.lie_index : null],
-    );
+    await db.createGame({
+      spaceId: id,
+      userId: uid(c),
+      type: g.type,
+      options: g.options,
+      lieIndex: g.type === "two_truths" ? g.lie_index : null,
+    });
     return c.json({ ok: true });
   });
 
   app.post("/games/:id/vote", async (c) => {
-    const { rows } = await q<{ group_id: string; author_id: string; options: string[]; type: string; revealed: boolean }>(
-      `SELECT group_id, author_id, options, type, revealed FROM games WHERE id = $1 AND NOT is_deleted`,
-      [c.req.param("id")],
-    );
-    const g = rows[0];
-    if (!g || !(await membership(g.group_id, uid(c)))) return notFound(c);
-    if (g.author_id === uid(c)) return c.json({ error: "You can't vote on your own game" }, 400);
+    const g = await db.getGameById(c.req.param("id"));
+    if (!g || !(await db.isSpaceMember(g.space_id, uid(c)))) return notFound(c);
+    if (g.user_id === uid(c)) return c.json({ error: "You can't vote on your own game" }, 400);
     if (g.type === "two_truths" && g.revealed) return c.json({ error: "The lie is already revealed" }, 400);
     const choice = parseVoteChoice(await body(c), g.options.length);
     if (!choice.ok) return bad(c, choice);
-    await q(
-      `INSERT INTO game_votes (game_id, user_id, choice) VALUES ($1, $2, $3)
-       ON CONFLICT (game_id, user_id) DO UPDATE SET choice = EXCLUDED.choice, is_deleted = FALSE`,
-      [c.req.param("id"), uid(c), choice.value],
-    );
+    await db.castGameVote(c.req.param("id"), uid(c), choice.value);
     return c.json({ ok: true });
   });
 
   app.post("/games/:id/reveal", async (c) => {
-    await q(`UPDATE games SET revealed = TRUE WHERE id = $1 AND author_id = $2`, [c.req.param("id"), uid(c)]);
+    await db.revealGame(c.req.param("id"), uid(c));
+    return c.json({ ok: true });
+  });
+
+  // ---------- Meetups ----------
+  app.get("/spaces/:id/meetups", async (c) => {
+    const id = c.req.param("id");
+    if (!(await db.isSpaceMember(id, uid(c)))) return notFound(c);
+    return c.json(await db.listSpaceMeetups(id));
+  });
+
+  app.post("/spaces/:id/meetups", async (c) => {
+    const id = c.req.param("id");
+    if (!(await db.isSpaceMember(id, uid(c)))) return notFound(c);
+    const parsed = parseNewMeetup(await body(c));
+    if (!parsed.ok) return bad(c, parsed);
+    const meetup = await db.createMeetup({
+      spaceId: id,
+      creatorId: uid(c),
+      title: parsed.value.title,
+      locationName: parsed.value.location_name,
+      address: parsed.value.address,
+      scheduledAt: parsed.value.scheduled_at,
+    });
+    return c.json({ meetup }, 201);
+  });
+
+  app.post("/meetups/:id/rsvp", async (c) => {
+    const meetup = await db.getMeetupById(c.req.param("id"));
+    if (!meetup || !(await db.isSpaceMember(meetup.space_id, uid(c)))) return notFound(c);
+    const parsed = parseMeetupRsvp(await body(c));
+    if (!parsed.ok) return bad(c, parsed);
+    await db.rsvpMeetup(meetup.id, uid(c), parsed.value);
     return c.json({ ok: true });
   });
 

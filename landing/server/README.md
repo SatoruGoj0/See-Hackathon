@@ -19,14 +19,14 @@ To run the web app against it, start `bun run dev` in the project root: it forwa
 
 | File | What it does |
 | --- | --- |
-| `src/app.ts` | All routes and access checks |
+| `src/config.ts` | Loads `.env` and builds DB, Matching Engine VPS, and Chat VPS config |
+| `src/db.ts` | Main PostgreSQL database functions and transactions |
+| `src/clients.ts` | HTTP/WS clients for Matching Engine VPS and Chat VPS |
+| `src/internal.ts` | Service-to-service routes (`/api/internal/*`) protected by `INTERNAL_API_KEY` |
+| `src/app.ts` | Public API routes, auth, CORS/CSRF, and access checks |
 | `src/index.ts` | Reads settings, connects to Postgres, starts the server |
-| `src/crypto.ts` | Encryption of chat messages and intros |
-| `src/passwords.ts` | Password hashing (scrypt) |
-| `src/limiter.ts` | Limits on failed sign-ins and email sends |
-| `src/email.ts` | Emails through Resend: confirmation and password reset |
-| `test/api.test.ts` | API tests (need a database) |
-| `test/security.test.ts` | Encryption and password tests (no database) |
+| `src/migrate.ts` | Applies new files from `migrations/` on start |
+| `test/api.test.ts` | API, DB, and multi-server integration tests |
 
 ## Database changes
 

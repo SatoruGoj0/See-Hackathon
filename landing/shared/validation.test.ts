@@ -12,8 +12,11 @@ import {
   normalizeInterests,
   parseCursor,
   parseLimit,
+  parseMatchRequest,
+  parseMeetupRsvp,
   parseMessage,
   parseNewGame,
+  parseNewMeetup,
   parseNewPost,
   parseProfilePatch,
   parseVoteChoice,
@@ -107,5 +110,30 @@ describe("pagination helpers", () => {
     assert.equal(parseLimit("500", 20, 50), 50);
     assert.equal(parseLimit("-1", 20, 50), 20);
     assert.equal(parseLimit(undefined, 20, 50), 20);
+  });
+});
+
+describe("matching & meetup parsers", () => {
+  it("validates match request group sizes and mode", () => {
+    assert.equal(parseMatchRequest({ mode: "other" }).ok, false);
+    assert.equal(parseMatchRequest({ mode: "friendship", min_group_size: 1 }).ok, false);
+    assert.equal(parseMatchRequest({ mode: "friendship", min_group_size: 5, max_group_size: 4 }).ok, false);
+    assert.deepEqual(parseMatchRequest({ mode: "collaboration" }), {
+      ok: true,
+      value: { mode: "collaboration", min_group_size: 4, max_group_size: 6 },
+    });
+  });
+
+  it("validates new meetup and RSVP payloads", () => {
+    assert.equal(parseNewMeetup({ title: "", location_name: "Cafe", scheduled_at: "2026-12-01T18:00:00Z" }).ok, false);
+    assert.equal(parseNewMeetup({ title: "Coffee", location_name: "Cafe", scheduled_at: "not-a-date" }).ok, false);
+    const okMeetup = parseNewMeetup({
+      title: "Coffee walk",
+      location_name: "Fabrika",
+      scheduled_at: "2026-12-01T18:00:00Z",
+    });
+    assert.equal(okMeetup.ok, true);
+    assert.equal(parseMeetupRsvp({ status: "maybe" }).ok, true);
+    assert.equal(parseMeetupRsvp({ status: "unknown" }).ok, false);
   });
 });
