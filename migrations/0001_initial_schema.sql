@@ -1,7 +1,7 @@
 -- pgcrypto is created by server/roles.sql (needs superuser)
 CREATE EXTENSION IF NOT EXISTS "pgcrypto";
 
--- 1. მომხმარებლები
+-- 1. Users
 CREATE TABLE users (
     id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
     email TEXT UNIQUE NOT NULL,
@@ -22,7 +22,7 @@ CREATE TABLE users (
     updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
 
--- სასაუბრო ენები
+-- Spoken languages
 CREATE TABLE user_languages (
     user_id UUID NOT NULL REFERENCES users(id) ON DELETE RESTRICT,
     language_code VARCHAR(16) NOT NULL,
@@ -31,7 +31,7 @@ CREATE TABLE user_languages (
     PRIMARY KEY (user_id, language_code)
 );
 
--- ინტერესები / თემები
+-- Interests / topics
 CREATE TABLE interests (
     id SERIAL PRIMARY KEY,
     slug TEXT UNIQUE NOT NULL,
@@ -48,7 +48,7 @@ CREATE TABLE user_interests (
     PRIMARY KEY (user_id, interest_id)
 );
 
--- 2. მეჩინგის მოთხოვნები და დადასტურების პროცესი (2-6 მონაწილე)
+-- 2. Match requests and consent flow (2-6 participants)
 CREATE TABLE match_requests (
     id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
     creator_id UUID NOT NULL REFERENCES users(id) ON DELETE RESTRICT,
@@ -68,7 +68,7 @@ CREATE TABLE match_requests (
     created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
 
--- დამეჩილი ჯგუფები (2-6 წევრი)
+-- Matched groups (2-6 members)
 CREATE TABLE match_groups (
     id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
     topic_id INT REFERENCES interests(id) ON DELETE RESTRICT,
@@ -83,7 +83,7 @@ CREATE TABLE match_groups (
     created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
 
--- ჯგუფის წევრები, მეჩინგზე დათანხმება და ჩათის სტატუსი
+-- Group members: match consent and chat membership status
 CREATE TABLE group_members (
     group_id UUID NOT NULL REFERENCES match_groups(id) ON DELETE RESTRICT,
     user_id UUID NOT NULL REFERENCES users(id) ON DELETE RESTRICT,
@@ -100,7 +100,7 @@ CREATE TABLE group_members (
     PRIMARY KEY (group_id, user_id)
 );
 
--- 3. ჩათის ოთახები, მესიჯები და AI აგენტი
+-- 3. Chat rooms, messages and AI agent
 CREATE TABLE chat_rooms (
     id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
     group_id UUID UNIQUE NOT NULL REFERENCES match_groups(id) ON DELETE RESTRICT,
@@ -112,7 +112,7 @@ CREATE TABLE chat_rooms (
 CREATE TABLE messages (
     id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
     room_id UUID NOT NULL REFERENCES chat_rooms(id) ON DELETE RESTRICT,
-    sender_id UUID REFERENCES users(id) ON DELETE RESTRICT, -- NULL როცა sender_type = 'ai_agent' ან 'system'
+    sender_id UUID REFERENCES users(id) ON DELETE RESTRICT, -- NULL when sender_type = 'ai_agent' or 'system'
     sender_type VARCHAR(20) NOT NULL DEFAULT 'user', -- 'user', 'ai_agent', 'system'
     reply_to_message_id UUID REFERENCES messages(id) ON DELETE RESTRICT,
     message_type VARCHAR(20) NOT NULL DEFAULT 'text', -- 'text', 'icebreaker', 'meetup_proposal', 'system'
@@ -125,7 +125,7 @@ CREATE TABLE messages (
     edited_at TIMESTAMPTZ
 );
 
--- AI აგენტის კონტექსტი/მდგომარეობა თითო ჩათის ოთახზე
+-- AI agent context/state per chat room
 CREATE TABLE room_ai_states (
     room_id UUID PRIMARY KEY REFERENCES chat_rooms(id) ON DELETE RESTRICT,
     first_prompt_sent BOOLEAN NOT NULL DEFAULT FALSE,
@@ -135,7 +135,7 @@ CREATE TABLE room_ai_states (
     updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
 
--- რეაქციები მესიჯებზე
+-- Message reactions
 CREATE TABLE message_reactions (
     message_id UUID NOT NULL REFERENCES messages(id) ON DELETE RESTRICT,
     user_id UUID NOT NULL REFERENCES users(id) ON DELETE RESTRICT,
@@ -145,7 +145,7 @@ CREATE TABLE message_reactions (
     PRIMARY KEY (message_id, user_id, emoji)
 );
 
--- წაკითხვის სტატუსები
+-- Read receipts
 CREATE TABLE message_read_receipts (
     message_id UUID NOT NULL REFERENCES messages(id) ON DELETE RESTRICT,
     user_id UUID NOT NULL REFERENCES users(id) ON DELETE RESTRICT,
@@ -154,7 +154,7 @@ CREATE TABLE message_read_receipts (
     PRIMARY KEY (message_id, user_id)
 );
 
--- 4. ინდექსები (აქტიური/წაუშიშველი ჩანაწერებისთვის)
+-- 4. Indexes (for active / non-deleted rows)
 CREATE INDEX idx_match_requests_open_topic
     ON match_requests (topic_id, created_at DESC)
     WHERE status = 'open' AND is_deleted = FALSE;
