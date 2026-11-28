@@ -160,6 +160,13 @@ export type FeedRecommendation = {
 
 export type PostsPage = { items: Post[]; authors: AuthorRow[]; next: string | null };
 export type MessagesPage = { items: Message[]; authors: AuthorRow[]; hasMore: boolean };
+export type MatchRequestResponse = {
+  ok: boolean;
+  request: Record<string, unknown> | null;
+  matchedSpaces: Space[];
+  queued: boolean;
+  matchingConfigured: boolean;
+};
 
 export const meQuery = () => queryOptions({ queryKey: ["me"], queryFn: () => api<Me>("/me"), retry: false });
 

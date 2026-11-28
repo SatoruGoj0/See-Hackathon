@@ -34,7 +34,7 @@ import { createConcierge } from "./concierge.ts";
 import type { ChatServiceConfig, LlmConfig, RemoteServiceConfig } from "./config.ts";
 import { createDb, type EmailTokenPurpose } from "./db.ts";
 import { logMailer, resetPasswordMessage, verifyEmailMessage, type Mailer } from "./email.ts";
-import { createInternalRoutes } from "./internal.ts";
+import { createInternalRoutes, persistSpaceProposals } from "./internal.ts";
 import { AttemptLimiter } from "./limiter.ts";
 import { hashPassword, verifyPassword } from "./passwords.ts";
 
@@ -434,36 +434,7 @@ export function createApp(cfg: AppConfig) {
       return [];
     }
 
-    const createdSpaces: any[] = [];
-    for (const proposal of res.data.spaces) {
-      if (!proposal.name || !isMode(proposal.mode) || !Array.isArray(proposal.memberIds)) continue;
-      if (proposal.matchingSpaceId) {
-        const existing = await db.getSpaceByExternalRoomId(proposal.matchingSpaceId);
-        if (existing) {
-          createdSpaces.push(existing);
-          continue;
-        }
-      }
-      const created = await db.createSpace({
-        name: cleanText(proposal.name, 120) || "SEE Space",
-        mode: proposal.mode,
-        description: cleanText(proposal.description, 500),
-        city: cleanText(proposal.city, LIMITS.city) || null,
-        memberIds: proposal.memberIds,
-        matchScore: proposal.matchScore ?? null,
-        matchReasons: proposal.matchReasons ?? [],
-        recommendedPartners: proposal.recommendedPartners ?? [],
-        externalRoomId: proposal.matchingSpaceId ?? null,
-        welcomeMessage: proposal.welcomeMessage ?? null,
-      });
-      createdSpaces.push(created.space);
-      await chat
-        .syncSpace({ id: created.space.id, name: created.space.name, mode: created.space.mode }, created.addedMemberIds)
-        .catch((err) => {
-          console.warn("Chat syncSpace failed:", err instanceof Error ? err.message : err);
-        });
-    }
-    return createdSpaces;
+    return persistSpaceProposals({ db, chat }, res.data.spaces);
   }
 
   // ---------- Profile ----------
@@ -513,7 +484,13 @@ export function createApp(cfg: AppConfig) {
       minGroupSize: parsed.value.min_group_size,
       maxGroupSize: parsed.value.max_group_size,
     });
-    return c.json({ ok: true, request, matchingConfigured: matching.isConfigured, spaces: matchedSpaces });
+    return c.json({
+      ok: true,
+      request,
+      matchedSpaces,
+      queued: matchedSpaces.length === 0,
+      matchingConfigured: matching.isConfigured,
+    });
   });
 
   // ---------- Feeds ----------

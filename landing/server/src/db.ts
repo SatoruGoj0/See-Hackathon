@@ -328,6 +328,17 @@ export function createDb(pool: pg.Pool) {
     return { onboarded: Boolean(rows[0]?.onboarded) };
   }
 
+  async function listOnboardedUsers(): Promise<UserRecord[]> {
+    const { rows } = await q(
+      `SELECT id, email, display_name, avatar_url, bio, age, is_student, university,
+              intentions, interests, city, connect_internationally, onboarded, space_tour_done
+       FROM users
+       WHERE onboarded = true
+       ORDER BY last_active_at DESC NULLS LAST, created_at ASC`,
+    );
+    return rows.map(formatUser);
+  }
+
   /**
    * Returns onboarded users eligible for matching in a given mode, along with their
    * active non-demo Space count so the Matching Engine can form 4-6 person micro-groups.
@@ -1201,6 +1212,7 @@ export function createDb(pool: pg.Pool) {
     getUserById,
     getUsersByIds,
     updateUserProfile,
+    listOnboardedUsers,
     getMatchableCandidates,
     getAuthors,
     isSpaceMember,
