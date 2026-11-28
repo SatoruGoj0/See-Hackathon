@@ -1,12 +1,13 @@
 import { Link } from "@tanstack/react-router";
+import { Logo } from "@/components/see/Logo";
 import { cn } from "@/lib/utils";
 
 export function Wordmark({ withTagline = false, className }: { withTagline?: boolean; className?: string }) {
   return (
-    <Link to="/" className={cn("inline-flex flex-col leading-none", className)} aria-label="SEE home">
-      <span className="font-brand text-[28px] font-black tracking-tight text-foreground">SEE</span>
+    <Link to="/" className={cn("inline-flex flex-col items-start leading-none", className)} aria-label="SEE home">
+      <Logo className="h-9 text-brand" title="SEE" />
       {withTagline && (
-        <span className="mt-1 text-[10px] font-semibold uppercase tracking-[0.22em] text-muted-foreground">
+        <span className="mt-1.5 text-[10px] font-semibold uppercase tracking-[0.22em] text-muted-foreground">
           Social Exchange Experience
         </span>
       )}

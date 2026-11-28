@@ -1,4 +1,5 @@
 import { createFileRoute, Link } from "@tanstack/react-router";
+import { Logo } from "@/components/see/Logo";
 import { Wordmark } from "@/components/see/Wordmark";
 
 export const Route = createFileRoute("/")({
@@ -15,12 +16,13 @@ export const Route = createFileRoute("/")({
   component: Landing,
 });
 
+/** Soft shapes in the logo's teal, shaped like its rounded letters. */
 function Shapes() {
   return (
     <div aria-hidden="true" className="pointer-events-none absolute inset-0 overflow-hidden">
-      <div className="absolute -bottom-24 -right-24 h-80 w-80 rounded-full bg-sage/50" />
-      <div className="absolute -bottom-10 right-40 h-40 w-40 rounded-full bg-terracotta/30" />
-      <div className="absolute bottom-32 -right-10 h-28 w-28 rounded-full bg-accent/25" />
+      <div className="blob absolute -bottom-28 -right-24 h-96 w-96 rotate-12 bg-brand/20" />
+      <div className="blob-alt absolute -bottom-10 right-48 h-40 w-44 -rotate-6 bg-terracotta/25" />
+      <div className="blob-alt absolute bottom-40 -right-8 h-28 w-32 bg-brand/35" />
     </div>
   );
 }
@@ -57,7 +59,8 @@ function Landing() {
           </div>
 
           <div className="relative">
-            <div className="rounded-3xl border border-border bg-card p-6 shadow-soft">
+            <div aria-hidden="true" className="blob absolute -inset-x-6 -inset-y-8 rotate-3 bg-brand/15" />
+            <div className="relative rounded-3xl border border-border bg-card p-6 shadow-soft">
               <div className="flex items-center justify-between">
                 <p className="font-display text-2xl font-semibold">Weekend Wanderers</p>
                 <span className="rounded-full bg-friend-tint px-3 py-1 text-xs font-semibold text-friend">Friendship</span>
@@ -153,7 +156,7 @@ function Landing() {
       </section>
 
       <footer className="mx-auto flex max-w-6xl items-center justify-between px-6 py-8 text-sm text-muted-foreground">
-        <span className="font-brand font-black text-foreground">SEE</span>
+        <Logo className="h-6 text-brand" />
         <span>Social Exchange Experience</span>
       </footer>
     </div>
