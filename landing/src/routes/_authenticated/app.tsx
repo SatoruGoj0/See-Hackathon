@@ -35,7 +35,10 @@ function Shell() {
   const { mode, setMode, available } = useMode();
   // The Friendship / Collaboration switch only changes the feed. Spaces use their own mode's colours,
   // and other pages keep the standard SEE colours.
-  const onFeed = useRouterState({ select: (s) => s.location.pathname.replace(/\/+$/, "") === "/app" });
+  const path = useRouterState({ select: (s) => s.location.pathname.replace(/\/+$/, "") });
+  const onFeed = path === "/app";
+  // Inside a Space the chat takes the whole screen: no bottom bar on phones, less padding.
+  const inSpace = /^\/app\/spaces\/[^/]+$/.test(path);
   const qc = useQueryClient();
   const navigate = useNavigate();
 
@@ -81,7 +84,7 @@ function Shell() {
       </header>
       <VerifyEmailBanner me={me} />
 
-      <div className="mx-auto grid max-w-6xl gap-6 px-4 pb-24 pt-6 md:grid-cols-[200px_minmax(0,1fr)]">
+      <div className={cn("mx-auto grid max-w-6xl gap-6 px-4 md:grid-cols-[200px_minmax(0,1fr)]", inSpace ? "pb-3 pt-3 md:pb-6 md:pt-6" : "pb-24 pt-6")}>
         <nav className="hidden md:block">
           <ul className="sticky top-24 space-y-1">
             {nav.map((n) => (
@@ -97,7 +100,7 @@ function Shell() {
         <main className="min-w-0"><Outlet /></main>
       </div>
 
-      <nav className="fixed inset-x-0 bottom-0 z-20 border-t border-border bg-background md:hidden">
+      <nav className={cn("fixed inset-x-0 bottom-0 z-20 border-t border-border bg-background md:hidden", inSpace && "hidden")}>
         <ul className="grid grid-cols-3">
           {nav.map((n) => (
             <li key={n.to}>
