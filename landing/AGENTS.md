@@ -65,10 +65,10 @@
   Meetups planned inside a group Space use that Space's chat. The matching engine ignores meetup chats.
 - Feed meetups follow the Friendship / Collaboration switch, like posts.
 - Dropping an intention in the profile doesn't remove anyone from a Space.
-- The Space page is chat first. SEEGuide, meetups, games and members are in a panel with tabs:
+- The Space page is chat first. SEE Guide, meetups, games and members are in a panel with tabs:
   beside the chat from 1024 px, in a bottom sheet on smaller screens ("More" in the header).
   The phone's bottom bar is hidden inside a Space so the chat gets the whole screen.
-- SEEGuide meetup ideas load only when asked. "Show other ideas" sends the ideas already shown as
+- SEE Guide meetup ideas load only when asked. "Show other ideas" sends the ideas already shown as
   `exclude`; the server skips them and starts over when none are left.
 
 ## Test account

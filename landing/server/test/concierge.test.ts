@@ -1,4 +1,4 @@
-// SEEGuide meetup ideas without an AI provider (the fallback ranking). No database needed.
+// SEE Guide meetup ideas without an AI provider (the fallback ranking). No database needed.
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import type { PartnerVenue } from "../src/clients.ts";
@@ -10,7 +10,7 @@ const venue = (n: number): PartnerVenue => ({
   price_tier: "moderate", is_pilot_partner: true, address: `${n} Street`,
 });
 
-describe("SEEGuide meetup ideas", () => {
+describe("SEE Guide meetup ideas", () => {
   const concierge = createConcierge({ provider: null, apiKey: null, model: "", baseUrl: null, timeoutMs: 1000 });
   const ask = (exclude: string[] = []) =>
     concierge.suggestSpaceMeetups({

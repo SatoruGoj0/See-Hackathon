@@ -1,6 +1,6 @@
 # SEE — Social Exchange Experience
 
-Micro-groups of 4–6 people for friendship or collaboration: feeds, Space chat with SEEGuide, and icebreaker games.
+Micro-groups of 4–6 people for friendship or collaboration: feeds, Space chat with SEE Guide, and icebreaker games.
 
 ## Structure
 

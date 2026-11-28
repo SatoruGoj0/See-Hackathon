@@ -20,7 +20,7 @@ export function initialsOf(name: string) {
   return ((parts[0]?.[0] ?? "") + (parts[1]?.[0] ?? "")).toUpperCase() || "?";
 }
 
-export const GUIDE_AUTHOR: Author = { id: "seeguide", name: "SEEGuide", initials: "SG", avatarUrl: null, hue: 182, isDemo: true };
+export const GUIDE_AUTHOR: Author = { id: "seeguide", name: "SEE Guide", initials: "SG", avatarUrl: null, hue: 182, isDemo: true };
 
 export function toAuthors(rows: AuthorRow[] | undefined, into: Authors = {}): Authors {
   for (const r of rows ?? []) {
@@ -49,7 +49,7 @@ export type Space = {
   /** "meetup": the chat of an open feed meetup, for the people going. */
   kind?: "group" | "meetup";
 };
-/** user_id is null for messages from SEEGuide. */
+/** user_id is null for messages from SEE Guide. */
 export type Message = {
   id: string;
   space_id: string;

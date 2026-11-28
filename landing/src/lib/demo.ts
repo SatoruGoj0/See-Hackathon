@@ -532,7 +532,7 @@ export function demoApi(path: string, method: string, body: unknown): unknown {
           space_id: id,
           user_id: null,
           kind: "guide",
-          body: `SEEGuide idea: ${suggestions[0].title} at ${suggestions[0].venue_name} (${suggestions[0].district}). ${suggestions[0].why_it_fits}`,
+          body: `SEE Guide idea: ${suggestions[0].title} at ${suggestions[0].venue_name} (${suggestions[0].district}). ${suggestions[0].why_it_fits}`,
           created_at: now(),
         });
       }

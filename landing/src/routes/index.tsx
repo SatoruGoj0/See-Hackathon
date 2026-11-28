@@ -71,7 +71,7 @@ function Landing() {
                 ))}
               </div>
               <div className="mt-6 space-y-3">
-                <div className="rounded-2xl bg-tint p-4 text-sm"><span className="font-semibold">SEEGuide</span> · Which place in your city do you wish more people knew about?</div>
+                <div className="rounded-2xl bg-tint p-4 text-sm"><span className="font-semibold">SEE Guide</span> · Which place in your city do you wish more people knew about?</div>
                 <div className="rounded-2xl bg-muted p-4 text-sm">The tiny bookshop behind Rustaveli. Saturday walk?</div>
               </div>
             </div>
@@ -92,7 +92,7 @@ function Landing() {
             {[
               { title: "Tell us what you're after", body: "Share your interests, values, goals and the skills you bring. It takes about a minute." },
               { title: "Get matched into a Space", body: "Our compatibility algorithm puts you in a micro-group of 4–6 people who fit and complement you." },
-              { title: "Talk, play, then meet", body: "SEEGuide keeps the conversation going with topics, encouragement and games until you meet in person." },
+              { title: "Talk, play, then meet", body: "SEE Guide keeps the conversation going with topics, encouragement and games until you meet in person." },
             ].map((s) => (
               <div key={s.title} className="rounded-3xl border border-border bg-background p-7">
                 <h3 className="text-xl font-semibold">{s.title}</h3>
@@ -131,9 +131,9 @@ function Landing() {
       <section className="border-y border-border bg-card/60">
         <div className="mx-auto grid max-w-6xl gap-10 px-6 py-24 md:grid-cols-2">
           <div>
-            <h2 className="text-4xl font-semibold">Meet SEEGuide.</h2>
+            <h2 className="text-4xl font-semibold">Meet SEE Guide.</h2>
             <p className="mt-4 text-lg leading-relaxed text-muted-foreground">
-              SEEGuide posts conversation topics, nudges the group toward a first meetup and runs quick games like Two Truths and a Lie.
+              SEE Guide posts conversation topics, nudges the group toward a first meetup and runs quick games like Two Truths and a Lie.
             </p>
           </div>
           <div>
