@@ -1,0 +1,31 @@
+[build-system]
+requires = ["setuptools>=69", "wheel"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "see-chat"
+version = "0.1.0"
+description = "SEE chat service (group chat over WebSocket, PostgreSQL)"
+requires-python = ">=3.12"
+dependencies = [
+  "fastapi>=0.115",
+  "uvicorn[standard]>=0.30",
+  "sqlalchemy[asyncio]>=2.0.30",
+  "asyncpg>=0.29",
+  "alembic>=1.13",
+  "pydantic-settings>=2.3",
+  "cryptography>=42",
+]
+
+[project.optional-dependencies]
+dev = ["pytest>=8", "httpx>=0.27", "ruff>=0.5"]
+
+[project.scripts]
+see-chat = "see_chat.main:run"
+
+[tool.setuptools.packages.find]
+where = ["packages/shared", "apps/chat"]
+
+[tool.ruff]
+line-length = 100
+target-version = "py312"
