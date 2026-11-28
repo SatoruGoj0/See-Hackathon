@@ -125,15 +125,24 @@ describe("matching & meetup parsers", () => {
   });
 
   it("validates new meetup and RSVP payloads", () => {
-    assert.equal(parseNewMeetup({ title: "", location_name: "Cafe", scheduled_at: "2026-12-01T18:00:00Z" }).ok, false);
-    assert.equal(parseNewMeetup({ title: "Coffee", location_name: "Cafe", scheduled_at: "not-a-date" }).ok, false);
+    assert.equal(parseNewMeetup({ title: "", venue_name: "Cafe", starts_at: "2026-12-01T18:00:00Z" }).ok, false);
+    assert.equal(parseNewMeetup({ title: "Coffee", venue_name: "Cafe", starts_at: "not-a-date" }).ok, false);
+    assert.equal(parseNewMeetup({ title: "Coffee", venue_name: "Cafe", starts_at: "2026-12-01T18:00:00Z", max_seats: 3 }).ok, false);
+    assert.equal(parseNewMeetup({ title: "Coffee", venue_name: "Cafe", starts_at: "2026-12-01T18:00:00Z", max_seats: 7 }).ok, false);
     const okMeetup = parseNewMeetup({
       title: "Coffee walk",
-      location_name: "Fabrika",
-      scheduled_at: "2026-12-01T18:00:00Z",
+      venue_name: "Fabrika",
+      intention: "friendship",
+      max_seats: 5,
+      starts_at: "2026-12-01T18:00:00Z",
     });
     assert.equal(okMeetup.ok, true);
-    assert.equal(parseMeetupRsvp({ status: "maybe" }).ok, true);
+    if (okMeetup.ok) {
+      assert.equal(okMeetup.value.max_seats, 5);
+      assert.equal(okMeetup.value.city, "Tbilisi");
+    }
+    assert.deepEqual(parseMeetupRsvp({ status: "going" }), { ok: true, value: "going" });
+    assert.deepEqual(parseMeetupRsvp({ rsvp_status: "cancelled" }), { ok: true, value: "cancelled" });
     assert.equal(parseMeetupRsvp({ status: "unknown" }).ok, false);
   });
 });

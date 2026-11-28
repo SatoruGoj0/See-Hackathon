@@ -1,17 +1,19 @@
 import { createFileRoute, Link, useNavigate } from "@tanstack/react-router";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { useLayoutEffect, useMemo, useRef, useState } from "react";
 import { toast } from "sonner";
-import { ChevronLeft, Eye, MoreHorizontal, Send, Shuffle, Sparkle } from "lucide-react";
+import { CalendarPlus, ChevronLeft, Eye, MoreHorizontal, Send, Shuffle, Sparkle } from "lucide-react";
 import {
   AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription,
   AlertDialogFooter, AlertDialogHeader, AlertDialogTitle,
 } from "@/components/ui/alert-dialog";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
+import { CreateMeetupDialog } from "@/components/see/CreateMeetupDialog";
+import { MeetupCard } from "@/components/see/MeetupCard";
 import { PersonAvatar } from "@/components/see/PersonAvatar";
 import { SpaceTour } from "@/components/see/SpaceTour";
 import { api } from "@/lib/api";
-import { gamesQuery, GUIDE_AUTHOR, resolveAuthor, spaceQuery, timeAgo, type Authors, type Game, type Mode, type Space } from "@/lib/see";
+import { gamesQuery, GUIDE_AUTHOR, resolveAuthor, spaceMeetupsQuery, spaceQuery, timeAgo, type Authors, type Game, type Meetup, type Mode, type Space } from "@/lib/see";
 import { useSpaceMessages } from "@/lib/use-space-messages";
 import { LIMITS } from "../../../shared/validation";
 import { daySeed, ENCOURAGEMENT, pick, TOPICS, WOULD_YOU_RATHER } from "@/lib/seeguide";
@@ -34,6 +36,7 @@ function SpacePage() {
   const { me } = Route.useRouteContext();
   const space = useQuery(spaceQuery(spaceId));
   const [tab, setTab] = useState<"chat" | "games">("chat");
+  const [planOpen, setPlanOpen] = useState(false);
   if (space.isPending) return <p className="text-muted-foreground">Loading Space…</p>;
   if (space.isError || !space.data.space) return <p>This Space isn't available. <Link to="/app/spaces" className="underline">Back to Spaces</Link></p>;
   const { space: s, memberIds, authors } = space.data;
@@ -48,7 +51,17 @@ function SpacePage() {
             {members.slice(0, 8).map((m) => <PersonAvatar key={m.id} author={m} size={26} className="border-2 border-background" />)}
           </div>
         </div>
-        <SpaceMenu space={s} />
+        <div className="flex items-center gap-2">
+          <button
+            type="button"
+            onClick={() => setPlanOpen(true)}
+            className="inline-flex h-10 items-center gap-1.5 rounded-full bg-primary px-3.5 text-xs font-semibold text-primary-foreground sm:px-4 sm:text-sm"
+          >
+            <CalendarPlus className="h-4 w-4" strokeWidth={1.75} />
+            <span>Plan Meetup</span>
+          </button>
+          <SpaceMenu space={s} />
+        </div>
       </div>
       {!me.space_tour_done && <SpaceTour />}
       <div className="mt-4 grid gap-5 lg:grid-cols-[minmax(0,1fr)_300px]">
@@ -61,10 +74,18 @@ function SpacePage() {
               </button>
             ))}
           </div>
-          {tab === "chat" ? <Chat spaceId={spaceId} /> : <Games spaceId={spaceId} />}
+          {tab === "chat" ? <Chat spaceId={spaceId} onPlanMeetup={() => setPlanOpen(true)} /> : <Games spaceId={spaceId} />}
         </div>
-        <GuidePanel spaceId={spaceId} mode={s.mode} onPlay={() => setTab("games")} />
+        <GuidePanel spaceId={spaceId} mode={s.mode} onPlay={() => setTab("games")} onPlanMeetup={() => setPlanOpen(true)} />
       </div>
+      <CreateMeetupDialog
+        open={planOpen}
+        onOpenChange={setPlanOpen}
+        spaceId={spaceId}
+        defaultIntention={s.mode}
+        recommendedPartners={s.recommended_partners ?? []}
+        onCreated={() => setTab("chat")}
+      />
     </div>
   );
 }
@@ -137,15 +158,25 @@ function SpaceMenu({ space }: { space: Space }) {
   );
 }
 
-function Chat({ spaceId }: { spaceId: string }) {
+function Chat({ spaceId, onPlanMeetup }: { spaceId: string; onPlanMeetup: () => void }) {
   const { me } = Route.useRouteContext();
   const chat = useSpaceMessages(spaceId);
+  const spaceMeetups = useQuery(spaceMeetupsQuery(spaceId));
   const { messages, authors } = chat;
   const [text, setText] = useState("");
   const scroller = useRef<HTMLDivElement>(null);
   const nearBottom = useRef(true);
   const lastId = useRef<string | undefined>(undefined);
   const heightBeforeOlder = useRef<number | null>(null);
+
+  const meetupItems = spaceMeetups.data?.items ?? [];
+  const meetupAuthors = useMemo(() => ({ ...authors, ...(spaceMeetups.data?.authors ?? {}) }), [authors, spaceMeetups.data?.authors]);
+  const meetupsById = useMemo(() => {
+    const map = new Map<string, Meetup>();
+    for (const m of meetupItems) map.set(m.id, m);
+    return map;
+  }, [meetupItems]);
+  const activeMeetup = meetupItems.find((m) => m.status === "scheduled") ?? meetupItems[0];
 
   // Keep the view steady: jump to the bottom for new messages (if the reader was there, or sent it),
   // and keep the reading position when older messages are added on top.
@@ -174,6 +205,12 @@ function Chat({ spaceId }: { spaceId: string }) {
   });
   return (
     <div className="flex h-[calc(100vh-260px)] min-h-[420px] flex-col rounded-3xl border border-border bg-card">
+      {activeMeetup && (
+        <div className="border-b border-border bg-tint/40 p-3">
+          <p className="mb-2 text-[11px] font-semibold uppercase tracking-widest text-primary">Active Space Meetup</p>
+          <MeetupCard meetup={activeMeetup} authors={meetupAuthors} compact />
+        </div>
+      )}
       <div
         ref={scroller}
         onScroll={(e) => { const el = e.currentTarget; nearBottom.current = el.scrollHeight - el.scrollTop - el.clientHeight < 80; }}
@@ -190,6 +227,20 @@ function Chat({ spaceId }: { spaceId: string }) {
         {chat.isError && <p className="text-sm text-destructive">Couldn't load messages.</p>}
         {chat.isSuccess && messages.length === 0 && <p className="text-sm text-muted-foreground">No messages yet. Say hello.</p>}
         {messages.map((m) => {
+          if (m.kind === "meetup") {
+            const linked = m.meetup_id ? meetupsById.get(m.meetup_id) : undefined;
+            const by = m.user_id ? resolveAuthor(authors, m.user_id).name : "Someone";
+            return (
+              <div key={m.id} className="space-y-1.5">
+                <p className="text-xs text-muted-foreground">{by} planned a meetup · {timeAgo(m.created_at)}</p>
+                {linked ? (
+                  <MeetupCard meetup={linked} authors={meetupAuthors} compact />
+                ) : (
+                  <div className="rounded-2xl border border-border bg-tint/40 p-3 text-sm">{m.body}</div>
+                )}
+              </div>
+            );
+          }
           if (m.kind === "guide") {
             const by = m.user_id ? resolveAuthor(authors, m.user_id).name : null;
             return (
@@ -213,6 +264,15 @@ function Chat({ spaceId }: { spaceId: string }) {
         })}
       </div>
       <form onSubmit={(e) => { e.preventDefault(); if (text.trim() && !send.isPending) send.mutate(text.trim()); }} className="flex gap-2 border-t border-border p-3">
+        <button
+          type="button"
+          onClick={onPlanMeetup}
+          aria-label="Plan Meetup"
+          title="Plan Meetup"
+          className="inline-flex h-12 w-12 shrink-0 items-center justify-center rounded-full border border-border bg-background text-foreground hover:bg-muted"
+        >
+          <CalendarPlus className="h-5 w-5" strokeWidth={1.5} />
+        </button>
         <input value={text} onChange={(e) => setText(e.target.value)} maxLength={LIMITS.message} placeholder="Message your Space" aria-label="Message your Space"
           className="h-12 min-w-0 flex-1 rounded-full border border-input bg-background px-5 outline-hidden focus:border-accent" />
         <button disabled={!text.trim() || send.isPending} aria-label="Send" className="inline-flex h-12 w-12 shrink-0 items-center justify-center rounded-full bg-primary text-primary-foreground disabled:opacity-40">
@@ -223,7 +283,7 @@ function Chat({ spaceId }: { spaceId: string }) {
   );
 }
 
-function GuidePanel({ spaceId, mode, onPlay }: { spaceId: string; mode: Mode; onPlay: () => void }) {
+function GuidePanel({ spaceId, mode, onPlay, onPlanMeetup }: { spaceId: string; mode: Mode; onPlay: () => void; onPlanMeetup: () => void }) {
   const qc = useQueryClient();
   const [offset, setOffset] = useState(0);
   const topic = pick(TOPICS[mode], daySeed() + offset);
@@ -245,8 +305,8 @@ function GuidePanel({ spaceId, mode, onPlay }: { spaceId: string; mode: Mode; on
       <div className="rounded-3xl bg-tint p-5">
         <p className="text-xs font-semibold uppercase tracking-widest text-primary">SEEGuide says</p>
         <p className="mt-2 text-sm leading-relaxed">{nudge}</p>
-        <button onClick={() => share.mutate(mode === "friendship" ? "Who's free this weekend for a first meetup? Suggest a place and time." : "Let's set a 30-minute kickoff call this week. Drop the times that work for you.")}
-          className="mt-3 text-sm font-semibold text-primary underline-offset-4 hover:underline">Suggest a meetup</button>
+        <button onClick={onPlanMeetup}
+          className="mt-3 text-sm font-semibold text-primary underline-offset-4 hover:underline">Plan an IRL meetup</button>
       </div>
       <button onClick={onPlay} className="w-full rounded-3xl border border-border bg-card p-5 text-left hover:bg-muted">
         <span><span className="block font-semibold">Play a game</span><span className="text-sm text-muted-foreground">Two Truths and a Lie, Would You Rather</span></span>

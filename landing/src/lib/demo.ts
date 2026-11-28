@@ -13,8 +13,10 @@ import {
   parseComment,
   parseCursor,
   parseLimit,
+  parseMeetupRsvp,
   parseMessage,
   parseNewGame,
+  parseNewMeetup,
   parseNewPost,
   parseProfilePatch,
   parseVoteChoice,
@@ -47,6 +49,8 @@ type DB = {
   comments: Row[];
   games: Row[];
   votes: Row[];
+  meetups: Row[];
+  meetupAttendees: Row[];
 };
 
 const ago = (min: number) => new Date(Date.now() - min * 60000).toISOString();
@@ -63,9 +67,72 @@ const PERSONAS = [
   { id: P(7), name: "Elene Gordadze", initials: "EG", hue: 25 },
   { id: P(8), name: "Tornike Kvirikashvili", initials: "TK", hue: 45 },
 ];
+const DEMO_PARTNERS = [
+  {
+    partner_id: "partner-fabrika",
+    name: "Fabrika Courtyard Cafe",
+    partner_type: "meeting",
+    city: "Tbilisi",
+    district: "Chugureti",
+    tags: ["coffee", "casual", "courtyard"],
+    supported_intentions: ["friendship", "collaboration"],
+    min_group_size: 4,
+    max_group_size: 6,
+    price_tier: "moderate",
+    is_pilot_partner: true,
+    address: "8 Egnate Ninoshvili St, Tbilisi",
+  },
+  {
+    partner_id: "partner-stamba",
+    name: "Stamba Cafe",
+    partner_type: "meeting",
+    city: "Tbilisi",
+    district: "Vera",
+    tags: ["coffee", "coworking", "design"],
+    supported_intentions: ["friendship", "collaboration"],
+    min_group_size: 4,
+    max_group_size: 6,
+    price_tier: "moderate",
+    is_pilot_partner: true,
+    address: "14 Merab Kostava St, Tbilisi",
+  },
+  {
+    partner_id: "partner-terminal",
+    name: "Terminal Abashidze",
+    partner_type: "meeting",
+    city: "Tbilisi",
+    district: "Vake",
+    tags: ["coworking", "startups", "tech"],
+    supported_intentions: ["collaboration"],
+    min_group_size: 4,
+    max_group_size: 6,
+    price_tier: "moderate",
+    is_pilot_partner: true,
+    address: "34 Irakli Abashidze St, Tbilisi",
+  },
+];
+
 const SPACES = [
-  { id: S1, name: "Weekend Wanderers", mode: "friendship", description: "A demo Space for people who like coffee walks, photo trips and good conversation.", is_demo: true, persona_ids: [P(1), P(2), P(3)] },
-  { id: S2, name: "Build Club", mode: "collaboration", description: "A demo Space for makers who want to ship a side project together.", is_demo: true, persona_ids: [P(4), P(5), P(6)] },
+  {
+    id: S1,
+    name: "Weekend Wanderers",
+    mode: "friendship",
+    description: "A demo Space for people who like coffee walks, photo trips and good conversation.",
+    is_demo: true,
+    city: "Tbilisi",
+    recommended_partners: DEMO_PARTNERS.filter((p) => p.supported_intentions.includes("friendship")),
+    persona_ids: [P(1), P(2), P(3)],
+  },
+  {
+    id: S2,
+    name: "Build Club",
+    mode: "collaboration",
+    description: "A demo Space for makers who want to ship a side project together.",
+    is_demo: true,
+    city: "Tbilisi",
+    recommended_partners: DEMO_PARTNERS.filter((p) => p.supported_intentions.includes("collaboration")),
+    persona_ids: [P(4), P(5), P(6)],
+  },
 ];
 
 function seed(): DB {
@@ -111,6 +178,52 @@ function seed(): DB {
     ],
     games: [],
     votes: [],
+    meetups: [
+      {
+        id: "60000000-0000-0000-0000-000000000001",
+        space_id: null,
+        creator_user_id: P(1),
+        title: "Sunday Specialty Coffee & Walk",
+        description: "Casual 5-person table at Fabrika before a short walk toward Dry Bridge.",
+        intention: "friendship",
+        city: "Tbilisi",
+        district: "Chugureti",
+        partner_id: "partner-fabrika",
+        venue_name: "Fabrika Courtyard Cafe",
+        venue_address: "8 Egnate Ninoshvili St, Tbilisi",
+        latitude: 41.7097,
+        longitude: 44.8015,
+        starts_at: new Date(Date.now() + 24 * 60 * 60 * 1000).toISOString(),
+        max_seats: 5,
+        status: "scheduled",
+        created_at: ago(120),
+      },
+      {
+        id: "60000000-0000-0000-0000-000000000002",
+        space_id: null,
+        creator_user_id: P(4),
+        title: "MVP Builders Table: Demo & Feedback",
+        description: "Bring a laptop or prototype and swap honest feedback over coffee.",
+        intention: "collaboration",
+        city: "Tbilisi",
+        district: "Vake",
+        partner_id: "partner-terminal",
+        venue_name: "Terminal Abashidze",
+        venue_address: "34 Irakli Abashidze St, Tbilisi",
+        latitude: 41.7082,
+        longitude: 44.7568,
+        starts_at: new Date(Date.now() + 48 * 60 * 60 * 1000).toISOString(),
+        max_seats: 6,
+        status: "scheduled",
+        created_at: ago(90),
+      },
+    ],
+    meetupAttendees: [
+      { meetup_id: "60000000-0000-0000-0000-000000000001", user_id: P(1), rsvp_status: "going", checked_in_at: null },
+      { meetup_id: "60000000-0000-0000-0000-000000000001", user_id: P(2), rsvp_status: "going", checked_in_at: null },
+      { meetup_id: "60000000-0000-0000-0000-000000000002", user_id: P(4), rsvp_status: "going", checked_in_at: null },
+      { meetup_id: "60000000-0000-0000-0000-000000000002", user_id: P(6), rsvp_status: "going", checked_in_at: null },
+    ],
   };
 }
 
@@ -287,5 +400,144 @@ export function demoApi(path: string, method: string, body: unknown): unknown {
       must(parseVoteChoice(body, g["options"].length));
     }
   }
+  if (parts[0] === "partners" && method === "GET") {
+    const city = (query.get("city") ?? "Tbilisi").toLowerCase();
+    const intention = query.get("intention");
+    const items = DEMO_PARTNERS.filter(
+      (x) => x.city.toLowerCase() === city && (!intention || x.supported_intentions.includes(intention)),
+    );
+    return { items };
+  }
+
+  const formatMeetup = (m: Row) => {
+    const attendees = db.meetupAttendees.filter(
+      (a) => a["meetup_id"] === m["id"] && (a["rsvp_status"] === "going" || a["rsvp_status"] === "checked_in"),
+    );
+    const mine = db.meetupAttendees.find((a) => a["meetup_id"] === m["id"] && a["user_id"] === ME);
+    return {
+      ...m,
+      attendees: attendees.map((a) => ({
+        user_id: a["user_id"],
+        rsvp_status: a["rsvp_status"],
+        checked_in_at: a["checked_in_at"] ?? null,
+      })),
+      attendee_count: attendees.length,
+      seats_left: Math.max(0, Number(m["max_seats"]) - attendees.length),
+      my_rsvp: mine ? mine["rsvp_status"] : null,
+    };
+  };
+
+  if (parts[0] === "meetups") {
+    const id = parts[1];
+    if (!id && method === "GET") {
+      const spaceId = query.get("spaceId");
+      const scope = query.get("scope") ?? (spaceId ? "space" : "feed");
+      const intention = query.get("intention");
+      const city = query.get("city");
+      if (scope === "space") {
+        if (!spaceId) fail(404, "not found");
+        member(spaceId);
+      }
+      const items = db.meetups
+        .filter((m) =>
+          scope === "space"
+            ? m["space_id"] === spaceId
+            : m["space_id"] === null &&
+              m["status"] === "scheduled" &&
+              (!intention || m["intention"] === intention) &&
+              (!city || String(m["city"]).toLowerCase() === city.toLowerCase()),
+        )
+        .sort((a, b) => String(a["starts_at"]).localeCompare(String(b["starts_at"])))
+        .map(formatMeetup);
+      const authors = authorsFor(
+        items.flatMap((m) => [m.creator_user_id, ...m.attendees.map((a: Row) => a["user_id"])]),
+        db,
+      );
+      return { items, authors };
+    }
+
+    if (!id && method === "POST") {
+      const parsed = must(parseNewMeetup(body));
+      let intention = parsed.intention;
+      if (parsed.space_id) {
+        member(parsed.space_id);
+        const space = SPACES.find((s) => s.id === parsed.space_id);
+        const rawObj = body && typeof body === "object" ? (body as Row) : {};
+        if (space && rawObj["intention"] === undefined) intention = space.mode as typeof intention;
+      }
+      const nid = uuid();
+      const meetup: Row = {
+        id: nid,
+        space_id: parsed.space_id,
+        creator_user_id: ME,
+        title: parsed.title,
+        description: parsed.description,
+        intention,
+        city: parsed.city,
+        district: parsed.district,
+        partner_id: parsed.partner_id,
+        venue_name: parsed.venue_name,
+        venue_address: parsed.venue_address,
+        latitude: parsed.latitude,
+        longitude: parsed.longitude,
+        starts_at: parsed.starts_at,
+        max_seats: parsed.max_seats,
+        status: "scheduled",
+        created_at: now(),
+      };
+      db.meetups.push(meetup);
+      db.meetupAttendees.push({ meetup_id: nid, user_id: ME, rsvp_status: "going", checked_in_at: null });
+      let chatMessage: Row | null = null;
+      if (parsed.space_id) {
+        chatMessage = {
+          id: uuid(),
+          space_id: parsed.space_id,
+          user_id: ME,
+          kind: "meetup",
+          meetup_id: nid,
+          body: `Planned an IRL meetup: ${parsed.title} at ${parsed.venue_name}`,
+          created_at: now(),
+        };
+        db.messages.push(chatMessage);
+      }
+      return done({ meetup: formatMeetup(meetup), message: chatMessage });
+    }
+
+    if (id && parts[2] === "rsvp" && method === "POST") {
+      const m = db.meetups.find((x) => x["id"] === id) ?? fail(404, "not found");
+      if (m["space_id"]) member(m["space_id"]);
+      const status = must(parseMeetupRsvp(body));
+      const othersGoing = db.meetupAttendees.filter(
+        (a) => a["meetup_id"] === id && a["user_id"] !== ME && (a["rsvp_status"] === "going" || a["rsvp_status"] === "checked_in"),
+      ).length;
+      if (status === "going" && othersGoing >= Number(m["max_seats"])) fail(409, "This meetup is full");
+      const existing = db.meetupAttendees.find((a) => a["meetup_id"] === id && a["user_id"] === ME);
+      if (existing) {
+        existing["rsvp_status"] = status;
+        if (status === "cancelled") existing["checked_in_at"] = null;
+      } else {
+        db.meetupAttendees.push({ meetup_id: id, user_id: ME, rsvp_status: status, checked_in_at: null });
+      }
+      return done({ ok: true, meetup: formatMeetup(m) });
+    }
+
+    if (id && parts[2] === "checkin" && method === "POST") {
+      const m = db.meetups.find((x) => x["id"] === id) ?? fail(404, "not found");
+      if (m["space_id"]) member(m["space_id"]);
+      const othersGoing = db.meetupAttendees.filter(
+        (a) => a["meetup_id"] === id && a["user_id"] !== ME && (a["rsvp_status"] === "going" || a["rsvp_status"] === "checked_in"),
+      ).length;
+      if (othersGoing >= Number(m["max_seats"])) fail(409, "This meetup is full");
+      const existing = db.meetupAttendees.find((a) => a["meetup_id"] === id && a["user_id"] === ME);
+      if (existing) {
+        existing["rsvp_status"] = "checked_in";
+        existing["checked_in_at"] = existing["checked_in_at"] ?? now();
+      } else {
+        db.meetupAttendees.push({ meetup_id: id, user_id: ME, rsvp_status: "checked_in", checked_in_at: now() });
+      }
+      return done({ ok: true, meetup: formatMeetup(m) });
+    }
+  }
+
   return fail(404, "not found");
 }

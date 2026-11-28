@@ -121,10 +121,16 @@ export function createInternalRoutes(deps: InternalDeps) {
       name,
       mode,
       description: cleanText(b["description"], 500),
+      city: cleanText(b["city"], LIMITS.city) || null,
       isDemo: b["isDemo"] === true,
       memberIds,
       matchScore,
       matchReasons: Array.isArray(b["matchReasons"]) ? b["matchReasons"] : [],
+      recommendedPartners: Array.isArray(b["recommendedPartners"])
+        ? b["recommendedPartners"]
+        : Array.isArray(b["recommended_partners"])
+          ? b["recommended_partners"]
+          : [],
       maxMembers,
       externalRoomId: typeof b["externalRoomId"] === "string" ? b["externalRoomId"].trim() || null : null,
       welcomeMessage: cleanText(b["welcomeMessage"], LIMITS.message) || null,

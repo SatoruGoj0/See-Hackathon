@@ -9,7 +9,6 @@ import {
   type FeedScope,
   type Mode,
   type ProfileUpdate,
-  type RsvpStatus,
 } from "../../shared/validation.ts";
 
 /** SQL expression for a keyset pagination cursor (see parseCursor in shared/validation.ts). */
@@ -46,11 +45,13 @@ export type CreateSpaceInput = {
   name: string;
   mode: Mode;
   description?: string;
+  city?: string | null;
   isDemo?: boolean;
   personaIds?: string[];
   memberIds?: string[];
   matchScore?: number | null;
   matchReasons?: unknown[];
+  recommendedPartners?: unknown[];
   maxMembers?: number;
   externalRoomId?: string | null;
   welcomeMessage?: string | null;
@@ -403,17 +404,19 @@ export function createDb(pool: pg.Pool) {
   async function createSpace(input: CreateSpaceInput) {
     return withTx(async (client) => {
       const { rows } = await q(
-        `INSERT INTO spaces (name, mode, description, is_demo, persona_ids, match_score, match_reasons, max_members, external_room_id)
-         VALUES ($1, $2, $3, $4, $5::uuid[], $6, $7::jsonb, $8, $9)
+        `INSERT INTO spaces (name, mode, description, city, is_demo, persona_ids, match_score, match_reasons, recommended_partners, max_members, external_room_id)
+         VALUES ($1, $2, $3, $4, $5, $6::uuid[], $7, $8::jsonb, $9::jsonb, $10, $11)
          RETURNING *`,
         [
           input.name,
           input.mode,
           input.description ?? "",
+          input.city ?? null,
           input.isDemo ?? false,
           input.personaIds ?? [],
           input.matchScore ?? null,
           JSON.stringify(input.matchReasons ?? []),
+          JSON.stringify(input.recommendedPartners ?? []),
           input.maxMembers ?? 6,
           input.externalRoomId ?? null,
         ],
@@ -725,14 +728,24 @@ export function createDb(pool: pg.Pool) {
     spaceId: string;
     userId?: string | null;
     personaId?: string | null;
-    kind: "text" | "guide" | "intro";
+    kind: "text" | "guide" | "intro" | "meetup";
     body: string;
+    meetupId?: string | null;
   }) {
-    const { rows } = await q<{ id: string; space_id: string; user_id: string | null; kind: string; body: string; created_at: string; cursor: string }>(
-      `INSERT INTO messages (space_id, user_id, persona_id, kind, body)
-       VALUES ($1, $2, $3, $4, $5)
-       RETURNING id, space_id, user_id, kind, body, created_at, ${cursorSql("messages")} AS cursor`,
-      [input.spaceId, input.userId ?? null, input.personaId ?? null, input.kind, input.body],
+    const { rows } = await q<{
+      id: string;
+      space_id: string;
+      user_id: string | null;
+      kind: string;
+      body: string;
+      meetup_id: string | null;
+      created_at: string;
+      cursor: string;
+    }>(
+      `INSERT INTO messages (space_id, user_id, persona_id, kind, body, meetup_id)
+       VALUES ($1, $2, $3, $4, $5, $6)
+       RETURNING id, space_id, user_id, kind, body, meetup_id, created_at, ${cursorSql("messages")} AS cursor`,
+      [input.spaceId, input.userId ?? null, input.personaId ?? null, input.kind, input.body, input.meetupId ?? null],
     );
     return rows[0]!;
   }
@@ -784,59 +797,254 @@ export function createDb(pool: pg.Pool) {
   }
 
   // ---------- Meetups ----------
-  async function listSpaceMeetups(spaceId: string) {
+  const MEETUP_SELECT = (userParamIndex: number) => `
+    SELECT mt.*,
+      COALESCE(
+        (SELECT json_agg(
+           json_build_object('user_id', a.user_id, 'rsvp_status', a.rsvp_status, 'checked_in_at', a.checked_in_at)
+           ORDER BY a.created_at ASC
+         )
+         FROM meetup_attendees a
+         WHERE a.meetup_id = mt.id AND a.rsvp_status IN ('going', 'checked_in')),
+        '[]'::json
+      ) AS attendees,
+      (SELECT count(*)::int FROM meetup_attendees a WHERE a.meetup_id = mt.id AND a.rsvp_status IN ('going', 'checked_in')) AS attendee_count,
+      GREATEST(0, mt.max_seats - (SELECT count(*)::int FROM meetup_attendees a WHERE a.meetup_id = mt.id AND a.rsvp_status IN ('going', 'checked_in')))::int AS seats_left,
+      (SELECT a.rsvp_status FROM meetup_attendees a WHERE a.meetup_id = mt.id AND a.user_id = $${userParamIndex}) AS my_rsvp
+    FROM meetups mt
+  `;
+
+  async function listMeetups(opts: {
+    userId: string;
+    scope: "feed" | "space";
+    spaceId?: string | null;
+    intention?: Mode | null;
+    city?: string | null;
+  }) {
+    const params: unknown[] = [opts.userId];
+    const where: string[] = [];
+
+    if (opts.scope === "space") {
+      params.push(opts.spaceId);
+      where.push(`mt.space_id = $${params.length}`);
+    } else {
+      where.push(`mt.space_id IS NULL`);
+      where.push(`mt.status = 'scheduled'`);
+    }
+
+    if (opts.intention) {
+      params.push(opts.intention);
+      where.push(`mt.intention = $${params.length}`);
+    }
+
+    if (opts.city) {
+      params.push(opts.city);
+      where.push(`lower(mt.city) = lower($${params.length})`);
+    }
+
     const { rows } = await q(
-      `SELECT mt.*,
-         COALESCE((SELECT json_agg(json_build_object('user_id', r.user_id, 'status', r.status))
-                   FROM meetup_rsvps r WHERE r.meetup_id = mt.id), '[]') AS rsvps
-       FROM meetups mt
-       WHERE mt.space_id = $1
-       ORDER BY mt.scheduled_at ASC`,
-      [spaceId],
+      `${MEETUP_SELECT(1)}
+       WHERE ${where.join(" AND ")}
+       ORDER BY mt.starts_at ASC, mt.created_at DESC`,
+      params,
     );
+
     return {
       items: rows,
       authors: await getAuthors(
-        rows.flatMap((m) => [m.creator_id, ...(m.rsvps ?? []).map((r: any) => r.user_id)]),
+        rows.flatMap((m) => [m.creator_user_id, ...(m.attendees ?? []).map((a: any) => a.user_id)]),
         [],
       ),
     };
   }
 
-  async function createMeetup(input: {
-    spaceId: string;
-    creatorId: string;
-    title: string;
-    locationName: string;
-    address: string | null;
-    scheduledAt: string;
-  }) {
-    const { rows } = await q(
-      `INSERT INTO meetups (space_id, creator_id, title, location_name, address, scheduled_at)
-       VALUES ($1, $2, $3, $4, $5, $6)
-       RETURNING *`,
-      [input.spaceId, input.creatorId, input.title, input.locationName, input.address, input.scheduledAt],
-    );
-    const meetup = rows[0]!;
-    await q(
-      `INSERT INTO meetup_rsvps (meetup_id, user_id, status) VALUES ($1, $2, 'going') ON CONFLICT DO NOTHING`,
-      [meetup.id, input.creatorId],
-    );
-    return meetup;
-  }
-
-  async function getMeetupById(meetupId: string) {
-    const { rows } = await q<{ id: string; space_id: string }>(`SELECT id, space_id FROM meetups WHERE id = $1`, [meetupId]);
+  async function getMeetupDetail(meetupId: string, userId: string, client: Queryable = pool) {
+    const { rows } = await q(`${MEETUP_SELECT(2)} WHERE mt.id = $1`, [meetupId, userId], client);
     return rows[0] ?? null;
   }
 
-  async function rsvpMeetup(meetupId: string, userId: string, status: RsvpStatus) {
-    await q(
-      `INSERT INTO meetup_rsvps (meetup_id, user_id, status, updated_at)
-       VALUES ($1, $2, $3, now())
-       ON CONFLICT (meetup_id, user_id) DO UPDATE SET status = EXCLUDED.status, updated_at = now()`,
-      [meetupId, userId, status],
-    );
+  async function createMeetup(input: {
+    spaceId: string | null;
+    creatorId: string;
+    title: string;
+    description: string;
+    intention: Mode;
+    city: string;
+    district: string | null;
+    partnerId: string | null;
+    venueName: string;
+    venueAddress: string | null;
+    latitude: number | null;
+    longitude: number | null;
+    startsAt: string;
+    maxSeats: number;
+  }) {
+    return withTx(async (client) => {
+      const { rows } = await q(
+        `INSERT INTO meetups (
+           space_id, creator_user_id, title, description, intention,
+           city, district, partner_id, venue_name, venue_address,
+           latitude, longitude, starts_at, max_seats
+         )
+         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14)
+         RETURNING *`,
+        [
+          input.spaceId,
+          input.creatorId,
+          input.title,
+          input.description,
+          input.intention,
+          input.city,
+          input.district,
+          input.partnerId,
+          input.venueName,
+          input.venueAddress,
+          input.latitude,
+          input.longitude,
+          input.startsAt,
+          input.maxSeats,
+        ],
+        client,
+      );
+      const created = rows[0]!;
+      await q(
+        `INSERT INTO meetup_attendees (meetup_id, user_id, rsvp_status) VALUES ($1, $2, 'going') ON CONFLICT DO NOTHING`,
+        [created.id, input.creatorId],
+        client,
+      );
+
+      let chatMessage: {
+        id: string;
+        space_id: string;
+        user_id: string | null;
+        kind: string;
+        body: string;
+        meetup_id: string | null;
+        created_at: string;
+        cursor: string;
+      } | null = null;
+
+      if (input.spaceId) {
+        const msgBody = `Planned an IRL meetup: ${input.title} at ${input.venueName}`.slice(0, LIMITS.message);
+        const msgRes = await q<{
+          id: string;
+          space_id: string;
+          user_id: string | null;
+          kind: string;
+          body: string;
+          meetup_id: string | null;
+          created_at: string;
+          cursor: string;
+        }>(
+          `INSERT INTO messages (space_id, user_id, kind, body, meetup_id)
+           VALUES ($1, $2, 'meetup', $3, $4)
+           RETURNING id, space_id, user_id, kind, body, meetup_id, created_at, ${cursorSql("messages")} AS cursor`,
+          [input.spaceId, input.creatorId, msgBody, created.id],
+          client,
+        );
+        chatMessage = msgRes.rows[0] ?? null;
+      }
+
+      const meetup = await getMeetupDetail(created.id, input.creatorId, client);
+      return { meetup, chatMessage };
+    });
+  }
+
+  async function getMeetupById(meetupId: string) {
+    const { rows } = await q<{
+      id: string;
+      space_id: string | null;
+      creator_user_id: string;
+      partner_id: string | null;
+      max_seats: number;
+      status: string;
+    }>(`SELECT id, space_id, creator_user_id, partner_id, max_seats, status FROM meetups WHERE id = $1`, [meetupId]);
+    return rows[0] ?? null;
+  }
+
+  async function rsvpMeetup(
+    meetupId: string,
+    userId: string,
+    status: "going" | "cancelled",
+  ): Promise<
+    | { ok: true; meetup: any }
+    | { ok: false; reason: "not_found" | "inactive" | "full" }
+  > {
+    return withTx(async (client) => {
+      const { rows } = await q<{ id: string; max_seats: number; status: string }>(
+        `SELECT id, max_seats, status FROM meetups WHERE id = $1 FOR UPDATE`,
+        [meetupId],
+        client,
+      );
+      const mt = rows[0];
+      if (!mt) return { ok: false, reason: "not_found" };
+      if (mt.status !== "scheduled") return { ok: false, reason: "inactive" };
+
+      if (status === "going") {
+        const { rows: countRows } = await q<{ cnt: number }>(
+          `SELECT count(*)::int AS cnt FROM meetup_attendees
+           WHERE meetup_id = $1 AND user_id <> $2 AND rsvp_status IN ('going', 'checked_in')`,
+          [meetupId, userId],
+          client,
+        );
+        if ((countRows[0]?.cnt ?? 0) >= mt.max_seats) {
+          return { ok: false, reason: "full" };
+        }
+      }
+
+      await q(
+        `INSERT INTO meetup_attendees (meetup_id, user_id, rsvp_status)
+         VALUES ($1, $2, $3)
+         ON CONFLICT (meetup_id, user_id) DO UPDATE
+           SET rsvp_status = EXCLUDED.rsvp_status,
+               checked_in_at = CASE WHEN EXCLUDED.rsvp_status = 'cancelled' THEN NULL ELSE meetup_attendees.checked_in_at END`,
+        [meetupId, userId, status],
+        client,
+      );
+
+      return { ok: true, meetup: await getMeetupDetail(meetupId, userId, client) };
+    });
+  }
+
+  async function checkinMeetup(
+    meetupId: string,
+    userId: string,
+  ): Promise<
+    | { ok: true; meetup: any }
+    | { ok: false; reason: "not_found" | "inactive" | "full" }
+  > {
+    return withTx(async (client) => {
+      const { rows } = await q<{ id: string; max_seats: number; status: string }>(
+        `SELECT id, max_seats, status FROM meetups WHERE id = $1 FOR UPDATE`,
+        [meetupId],
+        client,
+      );
+      const mt = rows[0];
+      if (!mt) return { ok: false, reason: "not_found" };
+      if (mt.status !== "scheduled") return { ok: false, reason: "inactive" };
+
+      const { rows: countRows } = await q<{ cnt: number }>(
+        `SELECT count(*)::int AS cnt FROM meetup_attendees
+         WHERE meetup_id = $1 AND user_id <> $2 AND rsvp_status IN ('going', 'checked_in')`,
+        [meetupId, userId],
+        client,
+      );
+      if ((countRows[0]?.cnt ?? 0) >= mt.max_seats) {
+        return { ok: false, reason: "full" };
+      }
+
+      await q(
+        `INSERT INTO meetup_attendees (meetup_id, user_id, rsvp_status, checked_in_at)
+         VALUES ($1, $2, 'checked_in', now())
+         ON CONFLICT (meetup_id, user_id) DO UPDATE
+           SET rsvp_status = 'checked_in',
+               checked_in_at = COALESCE(meetup_attendees.checked_in_at, now())`,
+        [meetupId, userId],
+        client,
+      );
+
+      return { ok: true, meetup: await getMeetupDetail(meetupId, userId, client) };
+    });
   }
 
   return {
@@ -880,10 +1088,12 @@ export function createDb(pool: pg.Pool) {
     getGameById,
     castGameVote,
     revealGame,
-    listSpaceMeetups,
+    listMeetups,
+    getMeetupDetail,
     createMeetup,
     getMeetupById,
     rsvpMeetup,
+    checkinMeetup,
   };
 }
 

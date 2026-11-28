@@ -1,15 +1,17 @@
 import { createFileRoute, Link } from "@tanstack/react-router";
-import { useInfiniteQuery, useMutation, useQueryClient } from "@tanstack/react-query";
+import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { toast } from "sonner";
-import { Heart, MessageCircle, PenLine, Send, Settings2, Trash2 } from "lucide-react";
+import { CalendarPlus, Heart, MessageCircle, PenLine, Send, Settings2, Trash2 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle, DialogTrigger } from "@/components/ui/dialog";
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "@/components/ui/tooltip";
+import { CreateMeetupDialog } from "@/components/see/CreateMeetupDialog";
+import { MeetupCard } from "@/components/see/MeetupCard";
 import { useMode } from "@/components/see/mode";
 import { PersonAvatar } from "@/components/see/PersonAvatar";
 import { api } from "@/lib/api";
-import { FEED_SCOPES, FEED_SCOPE_LABEL, initialsOf, MODE_LABEL, postsQuery, resolveAuthor, timeAgo, toAuthors, type Authors, type FeedScope, type Mode, type Post } from "@/lib/see";
+import { FEED_SCOPES, FEED_SCOPE_LABEL, feedMeetupsQuery, initialsOf, MODE_LABEL, MODES, postsQuery, resolveAuthor, timeAgo, toAuthors, type Authors, type FeedScope, type Mode, type Post } from "@/lib/see";
 import { LIMITS } from "../../../shared/validation";
 import { cn } from "@/lib/utils";
 
@@ -25,10 +27,18 @@ export const Route = createFileRoute("/_authenticated/app/")({
   component: Feed,
 });
 
+type FeedTab = FeedScope | "meetups";
+
 function Feed() {
   const { mode } = useMode();
-  const [scope, setScope] = useState<FeedScope>("in");
-  const posts = useInfiniteQuery(postsQuery(mode, scope));
+  const [tab, setTab] = useState<FeedTab>("in");
+  const [meetupIntention, setMeetupIntention] = useState<Mode | "all">("all");
+  const [createMeetupOpen, setCreateMeetupOpen] = useState(false);
+
+  const scope: FeedScope = tab === "out" ? "out" : "in";
+  const posts = useInfiniteQuery({ ...postsQuery(mode, scope), enabled: tab !== "meetups" });
+  const meetups = useQuery({ ...feedMeetupsQuery(meetupIntention, "Tbilisi"), enabled: tab === "meetups" });
+
   const pages = posts.data?.pages;
   const visible = useMemo(() => pages?.flatMap((p) => p.items) ?? [], [pages]);
   const authors = useMemo(() => {
@@ -42,38 +52,47 @@ function Feed() {
   const { hasNextPage, isFetchingNextPage, fetchNextPage } = posts;
   useEffect(() => {
     const el = sentinel.current;
-    if (!el || !hasNextPage) return;
+    if (!el || !hasNextPage || tab === "meetups") return;
     const io = new IntersectionObserver((entries) => {
       if (entries[0]?.isIntersecting && !isFetchingNextPage) void fetchNextPage();
     }, { rootMargin: "400px" });
     io.observe(el);
     return () => io.disconnect();
-  }, [hasNextPage, isFetchingNextPage, fetchNextPage]);
+  }, [hasNextPage, isFetchingNextPage, fetchNextPage, tab]);
+
+  const tabs: { key: FeedTab; label: string }[] = [
+    ...FEED_SCOPES.map((s) => ({ key: s, label: FEED_SCOPE_LABEL[s] })),
+    { key: "meetups", label: "IRL Meetups" },
+  ];
+
   return (
     <div>
-      <h1 className="pb-3 font-sans text-xl font-semibold tracking-normal">{MODE_LABEL[mode]} feed</h1>
+      <h1 className="pb-3 font-sans text-xl font-semibold tracking-normal">
+        {tab === "meetups" ? "IRL Meetups · Tbilisi" : `${MODE_LABEL[mode]} feed`}
+      </h1>
       <TooltipProvider delayDuration={200}>
         <div aria-label="Feed controls" className="sticky top-[var(--app-header-height)] z-30 -mx-4 flex h-16 items-center justify-between gap-1 border-b border-border bg-background/95 px-4 backdrop-blur-sm md:mx-0 md:px-0">
           <div role="tablist" aria-label="Network" className="flex h-full min-w-0 items-center gap-1">
-            {FEED_SCOPES.map((s) => (
-              <Button key={s} variant="ghost" role="tab" aria-selected={scope === s} tabIndex={scope === s ? 0 : -1} onClick={() => setScope(s)}
+            {tabs.map((t, idx) => (
+              <Button key={t.key} variant="ghost" role="tab" aria-selected={tab === t.key} tabIndex={tab === t.key ? 0 : -1} onClick={() => setTab(t.key)}
                 onKeyDown={(e) => {
                   if (!["ArrowLeft", "ArrowRight", "Home", "End"].includes(e.key)) return;
                   e.preventDefault();
-                  const next = e.key === "Home" ? "in" : e.key === "End" ? "out" : s === "in" ? "out" : "in";
-                  setScope(next);
-                  const tabs = e.currentTarget.parentElement?.querySelectorAll<HTMLButtonElement>('[role="tab"]');
-                  tabs?.[next === "in" ? 0 : 1]?.focus();
+                  const nextIdx = e.key === "Home" ? 0 : e.key === "End" ? tabs.length - 1 : e.key === "ArrowRight" ? (idx + 1) % tabs.length : (idx - 1 + tabs.length) % tabs.length;
+                  const next = tabs[nextIdx]!;
+                  setTab(next.key);
+                  const els = e.currentTarget.parentElement?.querySelectorAll<HTMLButtonElement>('[role="tab"]');
+                  els?.[nextIdx]?.focus();
                 }}
                 className={cn("relative h-full rounded-none px-2 text-sm font-medium hover:bg-transparent sm:px-4",
-                  scope === s ? "text-primary hover:text-primary after:absolute after:inset-x-2 after:bottom-0 after:h-0.5 after:bg-primary sm:after:inset-x-4" : "text-muted-foreground hover:text-foreground")}>
-                {FEED_SCOPE_LABEL[s]}
+                  tab === t.key ? "text-primary hover:text-primary after:absolute after:inset-x-2 after:bottom-0 after:h-0.5 after:bg-primary sm:after:inset-x-4" : "text-muted-foreground hover:text-foreground")}>
+                {t.label}
               </Button>
             ))}
           </div>
           <div className="flex shrink-0 items-center gap-1">
             <div className="h-11 w-11">
-              {scope === "out" && (
+              {tab === "out" && (
                 <Tooltip>
                   <TooltipTrigger asChild>
                     <Button asChild variant="ghost" size="icon" className="h-11 w-11 rounded-[8px] text-muted-foreground">
@@ -84,25 +103,74 @@ function Feed() {
                 </Tooltip>
               )}
             </div>
-            <Composer mode={mode} onPublished={() => { setScope("in"); requestAnimationFrame(() => window.scrollTo({ top: 0, behavior: "auto" })); }} />
+            {tab === "meetups" ? (
+              <Button onClick={() => setCreateMeetupOpen(true)} className="h-11 rounded-[8px] px-3 sm:px-4">
+                <CalendarPlus strokeWidth={1.5} /><span>+ Create Meetup</span>
+              </Button>
+            ) : (
+              <Composer mode={mode} onPublished={() => { setTab("in"); requestAnimationFrame(() => window.scrollTo({ top: 0, behavior: "auto" })); }} />
+            )}
           </div>
         </div>
       </TooltipProvider>
-      <div className="divide-y divide-border" role="tabpanel" aria-label={FEED_SCOPE_LABEL[scope]}>
-      {posts.isPending && <p className="text-muted-foreground">Loading posts…</p>}
-      {posts.isError && <p className="text-destructive">Couldn't load the feed.</p>}
-      {visible.map((p) => <PostCard key={p.id} post={p} authors={authors} mode={mode} />)}
-      {!posts.isPending && !posts.isError && visible.length === 0 && (
-        <p className="py-8 text-sm text-muted-foreground">{scope === "in" ? "No posts from your Spaces yet. Say hello in a Space." : "Nothing outside your network yet. New people land here as they join."}</p>
-      )}
-      </div>
-      <div ref={sentinel} />
-      {hasNextPage && (
-        <div className="flex justify-center py-6">
-          <Button variant="ghost" onClick={() => void fetchNextPage()} disabled={isFetchingNextPage} className="h-11 rounded-[8px] px-5">
-            {isFetchingNextPage ? "Loading…" : "Load more"}
-          </Button>
+
+      {tab === "meetups" ? (
+        <div role="tabpanel" aria-label="IRL Meetups" className="pt-4">
+          <div className="mb-4 flex flex-wrap items-center gap-2">
+            {(["all", ...MODES] as const).map((filter) => (
+              <button
+                key={filter}
+                type="button"
+                onClick={() => setMeetupIntention(filter)}
+                className={cn(
+                  "h-9 rounded-full px-4 text-xs font-semibold transition-colors",
+                  meetupIntention === filter ? "bg-primary text-primary-foreground" : "bg-muted text-muted-foreground hover:text-foreground",
+                )}
+              >
+                {filter === "all" ? "All" : MODE_LABEL[filter]}
+              </button>
+            ))}
+          </div>
+          <div className="space-y-4">
+            {meetups.isPending && <p className="text-muted-foreground">Loading IRL meetups…</p>}
+            {meetups.isError && <p className="text-destructive">Couldn't load meetups.</p>}
+            {meetups.data?.items.map((m) => (
+              <MeetupCard key={m.id} meetup={m} authors={meetups.data.authors} />
+            ))}
+            {meetups.isSuccess && meetups.data.items.length === 0 && (
+              <div className="rounded-3xl border border-border bg-card p-6 text-center">
+                <p className="text-sm text-muted-foreground">No open IRL tables in Tbilisi right now.</p>
+                <Button onClick={() => setCreateMeetupOpen(true)} className="mt-4 h-10 rounded-full px-5 text-sm font-semibold">
+                  + Create Meetup
+                </Button>
+              </div>
+            )}
+          </div>
+          <CreateMeetupDialog
+            open={createMeetupOpen}
+            onOpenChange={setCreateMeetupOpen}
+            defaultIntention={meetupIntention === "all" ? mode : meetupIntention}
+          />
         </div>
+      ) : (
+        <>
+          <div className="divide-y divide-border" role="tabpanel" aria-label={FEED_SCOPE_LABEL[scope]}>
+          {posts.isPending && <p className="text-muted-foreground">Loading posts…</p>}
+          {posts.isError && <p className="text-destructive">Couldn't load the feed.</p>}
+          {visible.map((p) => <PostCard key={p.id} post={p} authors={authors} mode={mode} />)}
+          {!posts.isPending && !posts.isError && visible.length === 0 && (
+            <p className="py-8 text-sm text-muted-foreground">{scope === "in" ? "No posts from your Spaces yet. Say hello in a Space." : "Nothing outside your network yet. New people land here as they join."}</p>
+          )}
+          </div>
+          <div ref={sentinel} />
+          {hasNextPage && (
+            <div className="flex justify-center py-6">
+              <Button variant="ghost" onClick={() => void fetchNextPage()} disabled={isFetchingNextPage} className="h-11 rounded-[8px] px-5">
+                {isFetchingNextPage ? "Loading…" : "Load more"}
+              </Button>
+            </div>
+          )}
+        </>
       )}
     </div>
   );

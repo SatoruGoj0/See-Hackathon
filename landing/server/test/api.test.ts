@@ -414,19 +414,47 @@ describe("SEE API", { skip: !DB && "set TEST_DATABASE_URL to run API tests" }, (
 
     // Meetups in the Space
     assert.equal(await db.isSpaceMember(realSpace.id, uid), true);
-    const meetupRes = await wired.request(`/api/spaces/${realSpace.id}/meetups`, {
+    const meetupRes = await wired.request(`/api/meetups`, {
       method: "POST",
       headers: { cookie: `see_session=${token}`, "content-type": "application/json" },
-      body: JSON.stringify({ title: "Kickoff Coffee", location_name: "Stamba", scheduled_at: "2026-12-10T17:00:00Z" }),
+      body: JSON.stringify({
+        space_id: realSpace.id,
+        title: "Kickoff Coffee",
+        venue_name: "Stamba",
+        venue_address: "14 Kostava St",
+        district: "Vera",
+        partner_id: "p-stamba",
+        starts_at: "2026-12-10T17:00:00Z",
+        max_seats: 4,
+      }),
     });
     assert.equal(meetupRes.status, 201);
-    const { meetup } = (await meetupRes.json()) as { meetup: { id: string } };
+    const { meetup, message } = (await meetupRes.json()) as { meetup: { id: string; attendee_count: number; seats_left: number }; message: { kind: string; meetup_id: string } };
+    assert.equal(meetup.attendee_count, 1);
+    assert.equal(meetup.seats_left, 3);
+    assert.equal(message.kind, "meetup");
+    assert.equal(message.meetup_id, meetup.id);
+
     const rsvpRes = await wired.request(`/api/meetups/${meetup.id}/rsvp`, {
       method: "POST",
       headers: { cookie: `see_session=${token}`, "content-type": "application/json" },
       body: JSON.stringify({ status: "going" }),
     });
     assert.equal(rsvpRes.status, 200);
+
+    const checkinRes = await wired.request(`/api/meetups/${meetup.id}/checkin`, {
+      method: "POST",
+      headers: { cookie: `see_session=${token}` },
+    });
+    assert.equal(checkinRes.status, 200);
+    const checkedJson = (await checkinRes.json()) as { meetup: { my_rsvp: string } };
+    assert.equal(checkedJson.meetup.my_rsvp, "checked_in");
+
+    // Verify Matching Engine feedback calls received X-API-Key & right event_types
+    await new Promise((r) => setTimeout(r, 25));
+    const fbCalls = remoteCalls.filter((c) => c.url === "http://matching.internal:8000/api/v1/feedback");
+    assert.ok(fbCalls.some((c) => c.headers["x-api-key"] === "m-key" && c.body.event_type === "meetup_rsvp" && c.body.space_id === realSpace.id));
+    assert.ok(fbCalls.some((c) => c.headers["x-api-key"] === "m-key" && c.body.event_type === "partner_checkin" && c.body.space_id === realSpace.id));
 
     // /api/config exposes chatWsUrl without secrets
     const cfgRes = await wired.request("/api/config", { headers: { cookie: `see_session=${token}` } });
@@ -436,5 +464,122 @@ describe("SEE API", { skip: !DB && "set TEST_DATABASE_URL to run API tests" }, (
       chatConfigured: true,
       chatWsUrl: "wss://chat.internal/ws",
     });
+  });
+
+  it("enforces 4-6 seat cap on open Feed meetups, filters by intention, and tolerates feedback failures", async () => {
+    const mockFetch: typeof fetch = async (input) => {
+      const url = String(input);
+      if (url.includes("/api/v1/partners")) {
+        return Response.json([
+          {
+            partner_id: "p1",
+            name: "Fabrika Cafe",
+            partner_type: "meeting",
+            city: "Tbilisi",
+            district: "Chugureti",
+            tags: ["coffee"],
+            supported_intentions: ["friendship"],
+            min_group_size: 4,
+            max_group_size: 6,
+            price_tier: "moderate",
+            is_pilot_partner: true,
+            address: "8 Ninoshvili St",
+          },
+        ]);
+      }
+      // Simulate Matching Engine feedback endpoint failing/timing out
+      return new Response(JSON.stringify({ error: "upstream error" }), { status: 500 });
+    };
+
+    const wired = createApp({
+      pool,
+      appUrl: APP_URL,
+      matching: { url: "http://matching.internal:8000", apiKey: "k", timeoutMs: 200 },
+      fetch: mockFetch,
+    });
+
+    const makeSessionUser = async (name: string) => {
+      const id = randomUUID();
+      await pool.query(`INSERT INTO users (id, google_sub, display_name) VALUES ($1,$2,$3)`, [id, `sub-${id}`, name]);
+      const tok = randomBytes(32).toString("hex");
+      await pool.query(`INSERT INTO sessions (token, user_id, expires_at) VALUES ($1,$2, now() + interval '1 day')`, [hashToken(tok), id]);
+      return {
+        id,
+        req: async (path: string, init: { method?: string; body?: unknown } = {}) => {
+          const headers: Record<string, string> = { cookie: `see_session=${tok}` };
+          if (init.body !== undefined) headers["content-type"] = "application/json";
+          const res = await wired.request(`/api${path}`, {
+            method: init.method ?? "GET",
+            headers,
+            ...(init.body !== undefined ? { body: JSON.stringify(init.body) } : {}),
+          });
+          return { status: res.status, json: (await res.json()) as any };
+        },
+      };
+    };
+
+    const [u1, u2, u3, u4, u5] = await Promise.all([
+      makeSessionUser("M1"),
+      makeSessionUser("M2"),
+      makeSessionUser("M3"),
+      makeSessionUser("M4"),
+      makeSessionUser("M5"),
+    ]);
+
+    const partnersRes = await u1.req("/partners?city=Tbilisi&intention=friendship");
+    assert.equal(partnersRes.status, 200);
+    assert.equal(partnersRes.json.items.length, 1);
+    assert.equal(partnersRes.json.items[0].partner_id, "p1");
+
+    // Seat limit validation (4..6)
+    assert.equal(
+      (await u1.req("/meetups", { method: "POST", body: { title: "Bad", venue_name: "V", starts_at: "2026-12-12T18:00:00Z", max_seats: 3 } })).status,
+      400,
+    );
+
+    const created = await u1.req("/meetups", {
+      method: "POST",
+      body: {
+        title: "Open Coffee Table",
+        intention: "friendship",
+        venue_name: "Fabrika Cafe",
+        venue_address: "8 Ninoshvili St",
+        district: "Chugureti",
+        partner_id: "p1",
+        starts_at: "2026-12-12T18:00:00Z",
+        max_seats: 4,
+      },
+    });
+    assert.equal(created.status, 201);
+    const meetupId = created.json.meetup.id;
+
+    // 3 more join -> full (4/4)
+    assert.equal((await u2.req(`/meetups/${meetupId}/rsvp`, { method: "POST", body: { status: "going" } })).status, 200);
+    assert.equal((await u3.req(`/meetups/${meetupId}/rsvp`, { method: "POST", body: { status: "going" } })).status, 200);
+    assert.equal((await u4.req(`/meetups/${meetupId}/rsvp`, { method: "POST", body: { status: "going" } })).status, 200);
+
+    // 5th user blocked with 409
+    assert.equal((await u5.req(`/meetups/${meetupId}/rsvp`, { method: "POST", body: { status: "going" } })).status, 409);
+
+    // u2 leaves -> u5 can join
+    assert.equal((await u2.req(`/meetups/${meetupId}/rsvp`, { method: "POST", body: { status: "cancelled" } })).status, 200);
+    assert.equal((await u5.req(`/meetups/${meetupId}/rsvp`, { method: "POST", body: { status: "going" } })).status, 200);
+
+    // Feed filtering
+    const feedFriend = await u1.req("/meetups?scope=feed&intention=friendship&city=Tbilisi");
+    assert.ok(feedFriend.json.items.some((m: any) => m.id === meetupId && m.attendee_count === 4 && m.seats_left === 0));
+    const feedCollab = await u1.req("/meetups?scope=feed&intention=collaboration&city=Tbilisi");
+    assert.ok(feedCollab.json.items.every((m: any) => m.id !== meetupId));
+
+    // Space meetup check-in still succeeds even when external feedback fails (returns 500)
+    const spaceId = await space("friendship", [u1.id, u2.id]);
+    const sm = await u1.req("/meetups", {
+      method: "POST",
+      body: { space_id: spaceId, title: "Space Meet", venue_name: "Stamba", starts_at: "2026-12-15T18:00:00Z", max_seats: 4 },
+    });
+    assert.equal(sm.status, 201);
+    assert.equal((await u2.req(`/meetups/${sm.json.meetup.id}/rsvp`, { method: "POST", body: { status: "going" } })).status, 200);
+    assert.equal((await u2.req(`/meetups/${sm.json.meetup.id}/checkin`, { method: "POST" })).status, 200);
+    assert.equal((await u3.req(`/meetups?scope=space&spaceId=${spaceId}`)).status, 404, "non-members cannot read Space meetups");
   });
 });

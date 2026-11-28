@@ -36,10 +36,75 @@ export type Me = {
 };
 export type Comment = { id: string; user_id: string; body: string; created_at: string };
 export type Post = { id: string; mode: Mode; user_id: string; tag: string; body: string; created_at: string; cursor: string; like_count: number; liked: boolean; comments: Comment[] };
-export type Space = { id: string; name: string; mode: Mode; description: string; is_demo: boolean; member_count?: number };
+export type Space = {
+  id: string;
+  name: string;
+  mode: Mode;
+  description: string;
+  is_demo: boolean;
+  city?: string | null;
+  recommended_partners?: PartnerVenue[];
+  member_count?: number;
+};
 /** user_id is null for messages from SEEGuide. */
-export type Message = { id: string; space_id: string; user_id: string | null; kind: "text" | "guide" | "intro"; body: string; created_at: string; cursor: string };
+export type Message = {
+  id: string;
+  space_id: string;
+  user_id: string | null;
+  kind: "text" | "guide" | "intro" | "meetup";
+  body: string;
+  meetup_id?: string | null;
+  created_at: string;
+  cursor: string;
+};
 export type Game = { id: string; user_id: string; type: "two_truths" | "would_you_rather"; options: string[]; revealed: boolean; lie_index: number | null; created_at: string; votes: { user_id: string; choice: number }[] };
+
+export type PartnerVenue = {
+  partner_id: string;
+  name: string;
+  partner_type: "meeting" | "experience";
+  city: string;
+  district: string;
+  tags: string[];
+  supported_intentions: Mode[];
+  min_group_size: number;
+  max_group_size: number;
+  price_tier: "budget" | "moderate" | "premium";
+  is_pilot_partner: boolean;
+  address: string;
+};
+
+export type MeetupAttendee = {
+  user_id: string;
+  rsvp_status: "going" | "checked_in" | "cancelled";
+  checked_in_at: string | null;
+};
+
+export type Meetup = {
+  id: string;
+  space_id: string | null;
+  creator_user_id: string;
+  title: string;
+  description: string;
+  intention: Mode;
+  city: string;
+  district: string | null;
+  partner_id: string | null;
+  venue_name: string;
+  venue_address: string | null;
+  latitude: number | null;
+  longitude: number | null;
+  starts_at: string;
+  max_seats: number;
+  status: "scheduled" | "completed" | "cancelled";
+  created_at: string;
+  attendee_count: number;
+  seats_left: number;
+  my_rsvp: "going" | "checked_in" | "cancelled" | null;
+  attendees: MeetupAttendee[];
+};
+
+export type MeetupsResponse = { items: Meetup[]; authors: AuthorRow[] };
 
 export type PostsPage = { items: Post[]; authors: AuthorRow[]; next: string | null };
 export type MessagesPage = { items: Message[]; authors: AuthorRow[]; hasMore: boolean };
@@ -88,6 +153,54 @@ export const gamesQuery = (id: string) =>
     },
     refetchInterval: 5000,
   });
+
+export const partnersQuery = (city = "Tbilisi", intention?: Mode) =>
+  queryOptions({
+    queryKey: ["partners", city, intention ?? "all"],
+    queryFn: async () => {
+      const params = new URLSearchParams({ city });
+      if (intention) params.set("intention", intention);
+      const r = await api<{ items: PartnerVenue[] }>(`/partners?${params}`);
+      return r.items;
+    },
+  });
+
+export const feedMeetupsQuery = (intention: Mode | "all" = "all", city = "Tbilisi") =>
+  queryOptions({
+    queryKey: ["meetups", "feed", intention, city],
+    queryFn: async () => {
+      const params = new URLSearchParams({ scope: "feed", city });
+      if (intention !== "all") params.set("intention", intention);
+      const r = await api<MeetupsResponse>(`/meetups?${params}`);
+      return { items: r.items, authors: toAuthors(r.authors) };
+    },
+  });
+
+export const spaceMeetupsQuery = (spaceId: string) =>
+  queryOptions({
+    queryKey: ["meetups", "space", spaceId],
+    queryFn: async () => {
+      const r = await api<MeetupsResponse>(`/meetups?scope=space&spaceId=${encodeURIComponent(spaceId)}`);
+      return { items: r.items, authors: toAuthors(r.authors) };
+    },
+  });
+
+export function googleMapsUrl(meetup: {
+  venue_name: string;
+  venue_address?: string | null;
+  city?: string | null;
+  latitude?: number | null;
+  longitude?: number | null;
+}) {
+  const query =
+    meetup.latitude !== null &&
+    meetup.latitude !== undefined &&
+    meetup.longitude !== null &&
+    meetup.longitude !== undefined
+      ? `${meetup.latitude},${meetup.longitude}`
+      : [meetup.venue_name, meetup.venue_address, meetup.city].filter(Boolean).join(", ");
+  return `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(query)}`;
+}
 
 export function resolveAuthor(map: Authors | undefined, userId: string | null): Author {
   const key = userId ?? "";

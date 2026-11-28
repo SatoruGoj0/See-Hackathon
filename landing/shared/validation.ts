@@ -18,8 +18,12 @@ export const LIMITS = {
   message: 2000,
   gameOption: 200,
   meetupTitle: 120,
+  meetupDescription: 500,
   meetupLocation: 160,
-  meetupAddress: 200,
+  meetupAddress: 240,
+  meetupDistrict: 120,
+  meetupSeatsMin: 4,
+  meetupSeatsMax: 6,
   ageMin: 16,
   ageMax: 120,
   email: 254,
@@ -216,29 +220,94 @@ export function parseVoteChoice(input: unknown, optionCount: number): Result<num
   return Number.isInteger(choice) && choice >= 0 && choice < optionCount ? ok(choice) : err("Pick one of the options");
 }
 
-export const RSVP_STATUSES = ["going", "maybe", "declined"] as const;
+export const RSVP_STATUSES = ["going", "checked_in", "cancelled"] as const;
 export type RsvpStatus = (typeof RSVP_STATUSES)[number];
 
-export function parseNewMeetup(
-  input: unknown,
-): Result<{ title: string; location_name: string; address: string | null; scheduled_at: string }> {
+export type NewMeetupInput = {
+  space_id: string | null;
+  title: string;
+  description: string;
+  intention: Mode;
+  city: string;
+  district: string | null;
+  partner_id: string | null;
+  venue_name: string;
+  venue_address: string | null;
+  latitude: number | null;
+  longitude: number | null;
+  starts_at: string;
+  max_seats: number;
+};
+
+const UUID_STRING_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+const optionalCoord = (v: unknown, min: number, max: number): number | null | "invalid" => {
+  if (v === undefined || v === null || v === "") return null;
+  const n = Number(v);
+  return Number.isFinite(n) && n >= min && n <= max ? n : "invalid";
+};
+
+export function parseNewMeetup(input: unknown): Result<NewMeetupInput> {
   const b = asInput(input);
+  const rawSpaceId = typeof b["space_id"] === "string" ? b["space_id"].trim() : "";
+  if (rawSpaceId && !UUID_STRING_RE.test(rawSpaceId)) return err("Invalid Space");
+  const space_id = rawSpaceId || null;
+
   const title = cleanText(b["title"], LIMITS.meetupTitle);
-  const location_name = cleanText(b["location_name"], LIMITS.meetupLocation);
-  const address = cleanText(b["address"], LIMITS.meetupAddress) || null;
-  const rawDate = typeof b["scheduled_at"] === "string" ? b["scheduled_at"].trim() : "";
+  const description = cleanText(b["description"], LIMITS.meetupDescription);
+  const intention = b["intention"] === undefined ? "friendship" : b["intention"];
+  if (!isMode(intention)) return err("Choose friendship or collaboration");
+
+  const city = cleanText(b["city"], LIMITS.city) || "Tbilisi";
+  const district = cleanText(b["district"], LIMITS.meetupDistrict) || null;
+  const partner_id = cleanText(b["partner_id"], 120) || null;
+
+  const venue_name = cleanText(b["venue_name"] ?? b["location_name"], LIMITS.meetupLocation);
+  const venue_address = cleanText(b["venue_address"] ?? b["address"], LIMITS.meetupAddress) || null;
+  const latitude = optionalCoord(b["latitude"], -90, 90);
+  const longitude = optionalCoord(b["longitude"], -180, 180);
+  if (latitude === "invalid" || longitude === "invalid") return err("Invalid venue coordinates");
+
+  const rawDate =
+    typeof b["starts_at"] === "string"
+      ? b["starts_at"].trim()
+      : typeof b["scheduled_at"] === "string"
+        ? b["scheduled_at"].trim()
+        : "";
   const ms = Date.parse(rawDate);
+
+  const seatsRaw = b["max_seats"] === undefined ? LIMITS.meetupSeatsMax : Number(b["max_seats"]);
+  if (!Number.isInteger(seatsRaw) || seatsRaw < LIMITS.meetupSeatsMin || seatsRaw > LIMITS.meetupSeatsMax) {
+    return err(`Seats must be between ${LIMITS.meetupSeatsMin} and ${LIMITS.meetupSeatsMax}`);
+  }
+
   if (!title) return err("Give the meetup a title");
-  if (!location_name) return err("Add a meetup place");
+  if (!venue_name) return err("Add a venue or place");
   if (!rawDate || Number.isNaN(ms)) return err("Choose a valid date and time");
-  return ok({ title, location_name, address, scheduled_at: new Date(ms).toISOString() });
+
+  return ok({
+    space_id,
+    title,
+    description,
+    intention,
+    city,
+    district,
+    partner_id,
+    venue_name,
+    venue_address,
+    latitude,
+    longitude,
+    starts_at: new Date(ms).toISOString(),
+    max_seats: seatsRaw,
+  });
 }
 
-export function parseMeetupRsvp(input: unknown): Result<RsvpStatus> {
-  const status = asInput(input)["status"];
-  return typeof status === "string" && (RSVP_STATUSES as readonly string[]).includes(status)
-    ? ok(status as RsvpStatus)
-    : err("Choose going, maybe, or declined");
+export function parseMeetupRsvp(input: unknown): Result<"going" | "cancelled"> {
+  const b = asInput(input);
+  const raw = b["status"] ?? b["rsvp_status"];
+  if (raw === "going") return ok("going");
+  if (raw === "cancelled" || raw === "declined" || raw === "leave") return ok("cancelled");
+  return err("Choose going or cancelled");
 }
 
 export function parseMatchRequest(

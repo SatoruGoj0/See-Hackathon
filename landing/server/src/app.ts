@@ -390,9 +390,11 @@ export function createApp(cfg: AppConfig) {
               name: cleanText(proposal.name, 120) || "SEE Space",
               mode: proposal.mode,
               description: cleanText(proposal.description, 500),
+              city: cleanText(proposal.city, LIMITS.city) || null,
               memberIds: proposal.memberIds,
               matchScore: proposal.matchScore ?? null,
               matchReasons: proposal.matchReasons ?? [],
+              recommendedPartners: proposal.recommendedPartners ?? [],
               welcomeMessage: proposal.welcomeMessage ?? null,
             });
             await chat
@@ -502,7 +504,19 @@ export function createApp(cfg: AppConfig) {
     const id = c.req.param("id");
     if (!(await db.isSpaceMember(id, uid(c)))) return notFound(c);
     const data = await db.getSpaceWithMembers(id);
-    return data ? c.json(data) : notFound(c);
+    if (!data) return notFound(c);
+
+    const existingPartners = Array.isArray(data.space.recommended_partners) ? data.space.recommended_partners : [];
+    if (existingPartners.length === 0 && matching.isConfigured) {
+      const detail = await matching.getSpaceDetail(id);
+      if (detail?.recommended_partners?.length) {
+        data.space.recommended_partners = detail.recommended_partners;
+      } else {
+        const partners = await matching.getPartners(data.space.city ?? "Tbilisi");
+        data.space.recommended_partners = partners.filter((p) => p.supported_intentions?.includes(data.space.mode));
+      }
+    }
+    return c.json(data);
   });
 
   /** Leave a Space on your own. You are not put back automatically. */
@@ -603,36 +617,176 @@ export function createApp(cfg: AppConfig) {
     return c.json({ ok: true });
   });
 
-  // ---------- Meetups ----------
+  // ---------- Partners & Meetups ----------
+  app.get("/partners", async (c) => {
+    const city = cleanText(c.req.query("city"), LIMITS.city) || "Tbilisi";
+    const intentionRaw = c.req.query("intention");
+    if (intentionRaw && !isMode(intentionRaw)) return c.json({ error: "bad intention" }, 400);
+    const all = await matching.getPartners(city);
+    const items = intentionRaw ? all.filter((p) => p.supported_intentions?.includes(intentionRaw)) : all;
+    return c.json({ items });
+  });
+
+  function sendMeetupFeedbackAsync(userId: string, spaceId: string | null, eventType: "meetup_rsvp" | "partner_checkin", partnerId: string | null) {
+    if (!spaceId || !matching.isConfigured) return;
+    void matching
+      .sendFeedback({
+        user_id: userId,
+        space_id: spaceId,
+        event_type: eventType,
+        rating_note: partnerId ? `partner:${partnerId}` : null,
+      })
+      .catch((err) => {
+        console.warn(`Matching feedback (${eventType}) failed:`, err instanceof Error ? err.message : err);
+      });
+  }
+
+  app.get("/meetups", async (c) => {
+    const spaceId = c.req.query("spaceId")?.trim() || null;
+    const scopeRaw = c.req.query("scope");
+    const scope: "feed" | "space" =
+      scopeRaw === "space" || (scopeRaw === undefined && spaceId !== null) ? "space" : "feed";
+    if (scopeRaw && scopeRaw !== "feed" && scopeRaw !== "space") {
+      return c.json({ error: "bad scope" }, 400);
+    }
+
+    const intentionRaw = c.req.query("intention");
+    if (intentionRaw && !isMode(intentionRaw)) return c.json({ error: "bad intention" }, 400);
+    const city = cleanText(c.req.query("city"), LIMITS.city) || null;
+
+    if (scope === "space") {
+      if (!spaceId || !UUID_RE.test(spaceId)) return notFound(c);
+      if (!(await db.isSpaceMember(spaceId, uid(c)))) return notFound(c);
+    }
+
+    return c.json(
+      await db.listMeetups({
+        userId: uid(c),
+        scope,
+        spaceId,
+        intention: intentionRaw && isMode(intentionRaw) ? intentionRaw : null,
+        city,
+      }),
+    );
+  });
+
+  app.post("/meetups", async (c) => {
+    const raw = await body(c);
+    const parsed = parseNewMeetup(raw);
+    if (!parsed.ok) return bad(c, parsed);
+
+    let intention = parsed.value.intention;
+    if (parsed.value.space_id) {
+      if (!(await db.isSpaceMember(parsed.value.space_id, uid(c)))) return notFound(c);
+      const spaceData = await db.getSpaceWithMembers(parsed.value.space_id);
+      if (!spaceData) return notFound(c);
+      const rawObj = raw && typeof raw === "object" ? (raw as Record<string, unknown>) : {};
+      if (rawObj["intention"] === undefined) intention = spaceData.space.mode;
+    }
+
+    const { meetup, chatMessage } = await db.createMeetup({
+      spaceId: parsed.value.space_id,
+      creatorId: uid(c),
+      title: parsed.value.title,
+      description: parsed.value.description,
+      intention,
+      city: parsed.value.city,
+      district: parsed.value.district,
+      partnerId: parsed.value.partner_id,
+      venueName: parsed.value.venue_name,
+      venueAddress: parsed.value.venue_address,
+      latitude: parsed.value.latitude,
+      longitude: parsed.value.longitude,
+      startsAt: parsed.value.starts_at,
+      maxSeats: parsed.value.max_seats,
+    });
+
+    if (parsed.value.space_id && chatMessage && chat.isConfigured) {
+      void chat.publishMessage(parsed.value.space_id, chatMessage).catch(() => {});
+    }
+
+    return c.json({ meetup, message: chatMessage }, 201);
+  });
+
   app.get("/spaces/:id/meetups", async (c) => {
     const id = c.req.param("id");
     if (!(await db.isSpaceMember(id, uid(c)))) return notFound(c);
-    return c.json(await db.listSpaceMeetups(id));
+    return c.json(await db.listMeetups({ userId: uid(c), scope: "space", spaceId: id }));
   });
 
   app.post("/spaces/:id/meetups", async (c) => {
     const id = c.req.param("id");
     if (!(await db.isSpaceMember(id, uid(c)))) return notFound(c);
-    const parsed = parseNewMeetup(await body(c));
+    const spaceData = await db.getSpaceWithMembers(id);
+    if (!spaceData) return notFound(c);
+
+    const raw = await body(c);
+    const rawObj = raw && typeof raw === "object" && !Array.isArray(raw) ? (raw as Record<string, unknown>) : {};
+    const parsed = parseNewMeetup({
+      ...rawObj,
+      space_id: id,
+      intention: rawObj["intention"] ?? spaceData.space.mode,
+    });
     if (!parsed.ok) return bad(c, parsed);
-    const meetup = await db.createMeetup({
+
+    const { meetup, chatMessage } = await db.createMeetup({
       spaceId: id,
       creatorId: uid(c),
       title: parsed.value.title,
-      locationName: parsed.value.location_name,
-      address: parsed.value.address,
-      scheduledAt: parsed.value.scheduled_at,
+      description: parsed.value.description,
+      intention: parsed.value.intention,
+      city: parsed.value.city,
+      district: parsed.value.district,
+      partnerId: parsed.value.partner_id,
+      venueName: parsed.value.venue_name,
+      venueAddress: parsed.value.venue_address,
+      latitude: parsed.value.latitude,
+      longitude: parsed.value.longitude,
+      startsAt: parsed.value.starts_at,
+      maxSeats: parsed.value.max_seats,
     });
-    return c.json({ meetup }, 201);
+
+    if (chatMessage && chat.isConfigured) {
+      void chat.publishMessage(id, chatMessage).catch(() => {});
+    }
+
+    return c.json({ meetup, message: chatMessage }, 201);
   });
 
   app.post("/meetups/:id/rsvp", async (c) => {
     const meetup = await db.getMeetupById(c.req.param("id"));
-    if (!meetup || !(await db.isSpaceMember(meetup.space_id, uid(c)))) return notFound(c);
+    if (!meetup || (meetup.space_id && !(await db.isSpaceMember(meetup.space_id, uid(c))))) return notFound(c);
     const parsed = parseMeetupRsvp(await body(c));
     if (!parsed.ok) return bad(c, parsed);
-    await db.rsvpMeetup(meetup.id, uid(c), parsed.value);
-    return c.json({ ok: true });
+
+    const result = await db.rsvpMeetup(meetup.id, uid(c), parsed.value);
+    if (!result.ok) {
+      if (result.reason === "not_found") return notFound(c);
+      if (result.reason === "full") return c.json({ error: "This meetup is full" }, 409);
+      return c.json({ error: "This meetup is no longer active" }, 400);
+    }
+
+    if (parsed.value === "going") {
+      sendMeetupFeedbackAsync(uid(c), meetup.space_id, "meetup_rsvp", meetup.partner_id);
+    }
+
+    return c.json({ ok: true, meetup: result.meetup });
+  });
+
+  app.post("/meetups/:id/checkin", async (c) => {
+    const meetup = await db.getMeetupById(c.req.param("id"));
+    if (!meetup || (meetup.space_id && !(await db.isSpaceMember(meetup.space_id, uid(c))))) return notFound(c);
+
+    const result = await db.checkinMeetup(meetup.id, uid(c));
+    if (!result.ok) {
+      if (result.reason === "not_found") return notFound(c);
+      if (result.reason === "full") return c.json({ error: "This meetup is full" }, 409);
+      return c.json({ error: "This meetup is no longer active" }, 400);
+    }
+
+    sendMeetupFeedbackAsync(uid(c), meetup.space_id, "partner_checkin", meetup.partner_id);
+
+    return c.json({ ok: true, meetup: result.meetup });
   });
 
   return app;

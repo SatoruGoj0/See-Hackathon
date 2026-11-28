@@ -9,15 +9,40 @@ export type RemoteHealth = {
   error?: string;
 };
 
+export type PartnerVenue = {
+  partner_id: string;
+  name: string;
+  partner_type: "meeting" | "experience";
+  city: string;
+  district: string;
+  tags: string[];
+  supported_intentions: Mode[];
+  min_group_size: number;
+  max_group_size: number;
+  price_tier: "budget" | "moderate" | "premium";
+  is_pilot_partner: boolean;
+  address: string;
+};
+
 export type MatchSpaceProposal = {
   name: string;
   mode: Mode;
   description?: string;
+  city?: string | null;
   memberIds: string[];
   matchScore?: number;
   matchReasons?: unknown[];
+  recommendedPartners?: PartnerVenue[];
   welcomeMessage?: string;
 };
+
+export type FeedbackEventType =
+  | "message_sent"
+  | "meetup_rsvp"
+  | "partner_checkin"
+  | "space_rating_positive"
+  | "space_rating_negative"
+  | "no_show";
 
 async function callJson<T>(
   cfg: RemoteServiceConfig,
@@ -30,6 +55,7 @@ async function callJson<T>(
   if (cfg.apiKey) {
     headers["authorization"] = `Bearer ${cfg.apiKey}`;
     headers["x-internal-key"] = cfg.apiKey;
+    headers["X-API-Key"] = cfg.apiKey;
   }
   if (init.body !== undefined) headers["content-type"] = "application/json";
 
@@ -59,7 +85,7 @@ async function checkRemoteHealth(cfg: RemoteServiceConfig, http: typeof fetch): 
 
 /**
  * HTTP client for the external Matching Engine VPS.
- * When `MATCHING_ENGINE_URL` is unset, `isConfigured` is false and callers fall back to local DB assignment.
+ * When `MATCHING_ENGINE_URL` is unset, `isConfigured` is false and callers fall back safely.
  */
 export function createMatchingClient(cfg: RemoteServiceConfig, http: typeof fetch = fetch) {
   return {
@@ -68,7 +94,7 @@ export function createMatchingClient(cfg: RemoteServiceConfig, http: typeof fetc
     health: () => checkRemoteHealth(cfg, http),
     /** Asks the Matching Engine VPS to match a user (or queue them) and optionally return Space proposals. */
     async requestMatch(user: UserRecord, opts: { mode?: Mode } = {}) {
-      const res = await callJson<{ spaces?: MatchSpaceProposal[]; matchedSpaceIds?: string[]; queued?: boolean }>(
+      return callJson<{ spaces?: MatchSpaceProposal[]; matchedSpaceIds?: string[]; queued?: boolean }>(
         cfg,
         http,
         "/match",
@@ -87,7 +113,6 @@ export function createMatchingClient(cfg: RemoteServiceConfig, http: typeof fetc
           },
         },
       );
-      return res;
     },
     /** Notifies the Matching Engine VPS when a user leaves a Space so matching state stays in sync. */
     async notifySpaceLeft(spaceId: string, userId: string) {
@@ -96,6 +121,50 @@ export function createMatchingClient(cfg: RemoteServiceConfig, http: typeof fetc
         method: "POST",
         body: { space_id: spaceId, user_id: userId },
       });
+    },
+    /** Fetches partner venues from Matching Engine (`GET /api/v1/partners`). */
+    async getPartners(city?: string | null): Promise<PartnerVenue[]> {
+      if (!cfg.url) return [];
+      const qs = city ? `?city=${encodeURIComponent(city)}` : "";
+      const res = await callJson<PartnerVenue[]>(cfg, http, `/api/v1/partners${qs}`);
+      if (!res.ok || !Array.isArray(res.data)) return [];
+      return res.data;
+    },
+    /** Fetches Space detail (including `recommended_partners`) from Matching Engine when available. */
+    async getSpaceDetail(spaceId: string) {
+      if (!cfg.url) return null;
+      const res = await callJson<{ recommended_partners?: PartnerVenue[]; city?: string }>(
+        cfg,
+        http,
+        `/api/v1/spaces/${encodeURIComponent(spaceId)}`,
+      );
+      return res.ok ? res.data : null;
+    },
+    /**
+     * Sends a Stage-5 feedback signal to `${MATCHING_ENGINE_URL}/api/v1/feedback`.
+     * Never throws; logs a warning if the Matching Engine fails or times out.
+     */
+    async sendFeedback(payload: {
+      user_id: string;
+      space_id: string;
+      event_type: FeedbackEventType;
+      rating_note?: string | null;
+    }) {
+      if (!cfg.url) return false;
+      const res = await callJson(cfg, http, "/api/v1/feedback", {
+        method: "POST",
+        body: {
+          user_id: payload.user_id,
+          space_id: payload.space_id,
+          event_type: payload.event_type,
+          rating_note: payload.rating_note ?? null,
+        },
+      });
+      if (!res.ok) {
+        console.warn(`Matching Engine feedback (${payload.event_type}) failed: ${res.error}`);
+        return false;
+      }
+      return true;
     },
   };
 }
@@ -126,7 +195,10 @@ export function createChatClient(cfg: ChatServiceConfig, http: typeof fetch = fe
         body: { user_id: userId },
       });
     },
-    async publishMessage(spaceId: string, message: { id: string; user_id: string | null; kind: string; body: string; created_at: string; cursor: string }) {
+    async publishMessage(
+      spaceId: string,
+      message: { id: string; user_id: string | null; kind: string; body: string; meetup_id?: string | null; created_at: string; cursor: string },
+    ) {
       if (!cfg.url) return null;
       return callJson(cfg, http, `/rooms/${encodeURIComponent(spaceId)}/messages`, {
         method: "POST",
