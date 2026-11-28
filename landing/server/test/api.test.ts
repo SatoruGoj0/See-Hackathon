@@ -7,15 +7,170 @@ import { randomBytes, randomUUID } from "node:crypto";
 import { after, before, describe, it } from "node:test";
 import pg from "pg";
 import { createApp, hashToken } from "../src/app.ts";
+import { createMatchingClient } from "../src/clients.ts";
 import { computeOverlappingTimeSlots, validateGroundedSuggestions } from "../src/concierge.ts";
 import { loadConfig } from "../src/config.ts";
-import { createDb } from "../src/db.ts";
+import { createDb, type UserRecord } from "../src/db.ts";
 import type { Email } from "../src/email.ts";
 import { migrate } from "../src/migrate.ts";
 
 const DB = process.env["TEST_DATABASE_URL"];
 const APP_URL = "http://localhost:8080";
 const ADULT = "2000-01-01";
+
+describe("createMatchingClient", () => {
+  const sampleUser: UserRecord = {
+    id: "11111111-1111-4111-8111-111111111111",
+    email: "nika@example.com",
+    display_name: "Nika",
+    avatar_url: null,
+    bio: "Building in Tbilisi",
+    age: 24,
+    is_student: false,
+    university: null,
+    intentions: ["collaboration"],
+    interests: ["AI", "Design"],
+    city: "Tbilisi",
+    connect_internationally: true,
+    onboarded: true,
+    space_tour_done: false,
+  };
+
+  it("syncs user via POST /api/v1/users then calls POST /api/v1/spaces/match and maps Space proposals", async () => {
+    const calls: { method: string; url: string; body: any }[] = [];
+    const mockFetch: typeof fetch = async (input, init) => {
+      const url = String(input);
+      const method = init?.method ?? "GET";
+      const body = init?.body ? JSON.parse(String(init.body)) : null;
+      calls.push({ method, url, body });
+
+      if (url.endsWith("/api/v1/users")) {
+        return Response.json({ ...body, reliability_score: 0.75 });
+      }
+      if (url.endsWith("/api/v1/spaces/match")) {
+        return Response.json({
+          city: body.city,
+          intention: body.intention,
+          dry_run: false,
+          matched_count: 4,
+          unmatched_user_ids: [],
+          spaces: [
+            {
+              space_id: "spc_abc123def456",
+              intention: "collaboration",
+              city: "Tbilisi",
+              member_ids: [sampleUser.id],
+              shared_ground_pct: 89,
+              why_together_cards: [{ key: "creative_energy", title: "Creative Energy" }],
+              seeguide_context: {
+                suggested_space_title: "Ai Builders · Tbilisi",
+                why_together_summary: "Strong alignment on AI and design.",
+                starter_icebreakers: ["What are you shipping this week?"],
+              },
+              recommended_partners: [],
+            },
+          ],
+          duration_ms: 4.2,
+        });
+      }
+      return new Response("not found", { status: 404 });
+    };
+
+    const client = createMatchingClient(
+      { url: "http://matching.internal:8000", apiKey: "k", timeoutMs: 2000 },
+      mockFetch,
+    );
+    const res = await client.requestMatch(sampleUser, { minGroupSize: 1, maxGroupSize: 9 });
+    assert.equal(res.ok, true);
+    if (!res.ok) return;
+
+    assert.equal(calls.length, 2);
+    assert.equal(calls[0]!.url, "http://matching.internal:8000/api/v1/users");
+    assert.equal(calls[0]!.body.user_id, sampleUser.id);
+    assert.equal(calls[0]!.body.name, "Nika");
+    assert.equal(calls[0]!.body.intention, "collaboration");
+    assert.equal(calls[0]!.body.status, "waiting");
+    assert.equal(calls[0]!.body.district, "Vera");
+    assert.deepEqual(calls[0]!.body.languages, ["en", "ka"]);
+    assert.equal(calls[0]!.body.segment, "entrepreneur_builder");
+
+    assert.equal(calls[1]!.url, "http://matching.internal:8000/api/v1/spaces/match");
+    assert.equal(calls[1]!.body.min_size, 2, "min_size clamped to 2..6");
+    assert.equal(calls[1]!.body.max_size, 6, "max_size clamped to 2..6");
+    assert.equal(calls[1]!.body.dry_run, false);
+
+    assert.equal(res.data.spaces.length, 1);
+    const s = res.data.spaces[0]!;
+    assert.equal(s.matchingSpaceId, "spc_abc123def456");
+    assert.equal(s.name, "Ai Builders · Tbilisi");
+    assert.equal(s.mode, "collaboration");
+    assert.equal(s.matchScore, 89);
+    assert.equal(s.description, "Strong alignment on AI and design.");
+    assert.match(s.welcomeMessage ?? "", /Strong alignment on AI and design\./);
+    assert.match(s.welcomeMessage ?? "", /What are you shipping this week\?/);
+  });
+
+  it("warns and returns error on non-2xx responses, and resets user to waiting in notifySpaceLeft without 404 throw", async () => {
+    const warnings: string[] = [];
+    const origWarn = console.warn;
+    console.warn = (...args: unknown[]) => warnings.push(args.map(String).join(" "));
+
+    try {
+      const failingClient = createMatchingClient(
+        { url: "http://matching.internal:8000", apiKey: null, timeoutMs: 1000 },
+        async (input) => {
+          if (String(input).endsWith("/api/v1/users")) {
+            return Response.json({ error: "validation failed" }, { status: 422 });
+          }
+          return Response.json({}, { status: 500 });
+        },
+      );
+      const failRes = await failingClient.requestMatch(sampleUser);
+      assert.equal(failRes.ok, false);
+      assert.ok(warnings.some((w) => w.includes("/api/v1/users")));
+
+      // notifySpaceLeft ignores 404 cleanly
+      const notFoundClient = createMatchingClient(
+        { url: "http://matching.internal:8000", apiKey: null, timeoutMs: 1000 },
+        async () => new Response("Not Found", { status: 404 }),
+      );
+      await notFoundClient.notifySpaceLeft("spc_1", sampleUser.id);
+
+      // notifySpaceLeft resets status to "waiting" when user exists
+      const leaveCalls: { method: string; url: string; body: any }[] = [];
+      const leaveClient = createMatchingClient(
+        { url: "http://matching.internal:8000", apiKey: null, timeoutMs: 1000 },
+        async (input, init) => {
+          const url = String(input);
+          const method = init?.method ?? "GET";
+          const body = init?.body ? JSON.parse(String(init.body)) : null;
+          leaveCalls.push({ method, url, body });
+          if (method === "GET") {
+            return Response.json({
+              user_id: sampleUser.id,
+              name: "Nika",
+              intention: "collaboration",
+              status: "in_space",
+              city: "Tbilisi",
+              district: "Vera",
+              languages: ["en", "ka"],
+              segment: "entrepreneur_builder",
+            });
+          }
+          return Response.json({ status: "waiting" });
+        },
+      );
+      await leaveClient.notifySpaceLeft("spc_1", sampleUser.id);
+      assert.equal(leaveCalls.length, 2);
+      assert.equal(leaveCalls[0]!.method, "GET");
+      assert.equal(leaveCalls[1]!.method, "POST");
+      assert.equal(leaveCalls[1]!.url, "http://matching.internal:8000/api/v1/users");
+      assert.equal(leaveCalls[1]!.body.status, "waiting");
+    } finally {
+      console.warn = origWarn;
+    }
+  });
+});
 
 describe("SEE API", { skip: !DB && "set TEST_DATABASE_URL to run API tests" }, () => {
   const schema = `test_${randomBytes(4).toString("hex")}`;
@@ -356,27 +511,74 @@ describe("SEE API", { skip: !DB && "set TEST_DATABASE_URL to run API tests" }, (
   });
 
   it("supports internal DB/matching/chat endpoints, meetups, and allowed CORS origins", async () => {
-    const remoteCalls: { url: string; headers: Record<string, string>; body: any }[] = [];
+    const remoteCalls: { method: string; url: string; headers: Record<string, string>; body: any }[] = [];
+    let lastSyncedUserId = "";
+    let matchCount = 0;
     const mockFetch: typeof fetch = async (input, init) => {
       const url = typeof input === "string" ? input : input.toString();
+      const method = init?.method ?? "GET";
       const headers = Object.fromEntries(new Headers(init?.headers).entries());
       const parsedBody = init?.body ? JSON.parse(init.body.toString()) : null;
-      remoteCalls.push({ url, headers, body: parsedBody });
+      remoteCalls.push({ method, url, headers, body: parsedBody });
       if (url.endsWith("/health")) return new Response(JSON.stringify({ ok: true }), { status: 200 });
-      if (url.endsWith("/match")) {
+      if (method === "POST" && url.endsWith("/api/v1/users")) {
+        lastSyncedUserId = parsedBody.user_id;
+        return new Response(JSON.stringify({ ...parsedBody, reliability_score: 0.75 }), { status: 200 });
+      }
+      if (method === "GET" && url.includes("/api/v1/users/")) {
         return new Response(
           JSON.stringify({
+            user_id: lastSyncedUserId,
+            name: "Nika",
+            intention: "collaboration",
+            status: "in_space",
+            city: "Tbilisi",
+            district: "Vera",
+            languages: ["en", "ka"],
+            segment: "entrepreneur_builder",
+          }),
+          { status: 200 },
+        );
+      }
+      if (method === "POST" && url.endsWith("/api/v1/spaces/match")) {
+        matchCount += 1;
+        const isFirst = matchCount === 1;
+        return new Response(
+          JSON.stringify({
+            city: parsedBody.city,
+            intention: parsedBody.intention,
+            dry_run: false,
+            matched_count: 1,
+            unmatched_user_ids: [],
             spaces: [
               {
-                name: "Tbilisi Makers",
-                mode: "collaboration",
-                description: "Matched by engine",
-                memberIds: [parsedBody.user_id],
-                matchScore: 91,
-                matchReasons: ["Shared interests: AI, Design"],
-                welcomeMessage: "Welcome to Tbilisi Makers!",
+                space_id: isFirst ? "spc_test_makers" : "spc_find_match",
+                intention: parsedBody.intention,
+                city: parsedBody.city,
+                member_ids: [lastSyncedUserId],
+                shared_ground_pct: isFirst ? 91 : 88,
+                why_together_cards: [{ key: "creative_energy", title: "Shared interests: AI, Design" }],
+                seeguide_context: {
+                  suggested_space_title: isFirst ? "Tbilisi Makers" : "Tbilisi Builders",
+                  why_together_summary: isFirst ? "Matched by engine" : "Matched via Find Match",
+                  starter_icebreakers: ["What are you building?"],
+                },
+                recommended_partners: [],
               },
             ],
+            duration_ms: 5.0,
+          }),
+          { status: 200 },
+        );
+      }
+      if (method === "GET" && url.endsWith("/api/v1/spaces/spc_test_makers")) {
+        return new Response(
+          JSON.stringify({
+            space_id: "spc_test_makers",
+            intention: "collaboration",
+            city: "Tbilisi",
+            member_ids: [lastSyncedUserId],
+            recommended_partners: [],
           }),
           { status: 200 },
         );
@@ -428,13 +630,49 @@ describe("SEE API", { skip: !DB && "set TEST_DATABASE_URL to run API tests" }, (
       }),
     });
     assert.equal(patchRes.status, 200);
-    assert.ok(remoteCalls.some((c) => c.url === "http://matching.internal:8000/match"));
+    assert.ok(remoteCalls.some((c) => c.method === "POST" && c.url === "http://matching.internal:8000/api/v1/users" && c.body.user_id === uid));
+    assert.ok(remoteCalls.some((c) => c.method === "POST" && c.url === "http://matching.internal:8000/api/v1/spaces/match" && c.body.intention === "collaboration"));
     assert.ok(remoteCalls.some((c) => c.url === "http://chat.internal:8001/rooms/sync"));
 
     const mySpaces = (await (await wired.request("/api/spaces", { headers: { cookie: `see_session=${token}` } })).json()) as any[];
     const realSpace = mySpaces.find((s) => s.name === "Tbilisi Makers");
     assert.ok(realSpace, "matched Space was created in DB");
     assert.equal(realSpace.match_score, 91);
+    assert.equal(realSpace.external_room_id, "spc_test_makers");
+
+    // GET /api/spaces/:id uses external_room_id when calling Matching Engine
+    const spaceDetailRes = await wired.request(`/api/spaces/${realSpace.id}`, {
+      headers: { cookie: `see_session=${token}` },
+    });
+    assert.equal(spaceDetailRes.status, 200);
+    assert.ok(remoteCalls.some((c) => c.method === "GET" && c.url === "http://matching.internal:8000/api/v1/spaces/spc_test_makers"));
+
+    // POST /api/matching/request ("Find Match") syncs user, creates returned Spaces, and syncs to Chat
+    const findMatchRes = await wired.request("/api/matching/request", {
+      method: "POST",
+      headers: { cookie: `see_session=${token}`, "content-type": "application/json" },
+      body: JSON.stringify({ mode: "collaboration", min_group_size: 4, max_group_size: 5 }),
+    });
+    assert.equal(findMatchRes.status, 200);
+    const findMatchJson = (await findMatchRes.json()) as { ok: boolean; spaces: any[] };
+    assert.equal(findMatchJson.ok, true);
+    assert.equal(findMatchJson.spaces.length, 1);
+    assert.equal(findMatchJson.spaces[0].name, "Tbilisi Builders");
+    assert.equal(findMatchJson.spaces[0].external_room_id, "spc_find_match");
+    assert.ok(
+      remoteCalls.some(
+        (c) =>
+          c.method === "POST" &&
+          c.url === "http://matching.internal:8000/api/v1/spaces/match" &&
+          c.body.min_size === 4 &&
+          c.body.max_size === 5,
+      ),
+    );
+    assert.ok(
+      remoteCalls.some(
+        (c) => c.url === "http://chat.internal:8001/rooms/sync" && c.body.space_id === findMatchJson.spaces[0].id,
+      ),
+    );
 
     // Internal endpoints require key
     assert.equal((await wired.request("/api/internal/health")).status, 401);
@@ -493,11 +731,20 @@ describe("SEE API", { skip: !DB && "set TEST_DATABASE_URL to run API tests" }, (
     const checkedJson = (await checkinRes.json()) as { meetup: { my_rsvp: string } };
     assert.equal(checkedJson.meetup.my_rsvp, "checked_in");
 
-    // Verify Matching Engine feedback calls received X-API-Key & right event_types
+    // Verify Matching Engine feedback calls received X-API-Key & linked external_room_id
     await new Promise((r) => setTimeout(r, 25));
     const fbCalls = remoteCalls.filter((c) => c.url === "http://matching.internal:8000/api/v1/feedback");
-    assert.ok(fbCalls.some((c) => c.headers["x-api-key"] === "m-key" && c.body.event_type === "meetup_rsvp" && c.body.space_id === realSpace.id));
-    assert.ok(fbCalls.some((c) => c.headers["x-api-key"] === "m-key" && c.body.event_type === "partner_checkin" && c.body.space_id === realSpace.id));
+    assert.ok(fbCalls.some((c) => c.headers["x-api-key"] === "m-key" && c.body.event_type === "meetup_rsvp" && c.body.space_id === "spc_test_makers"));
+    assert.ok(fbCalls.some((c) => c.headers["x-api-key"] === "m-key" && c.body.event_type === "partner_checkin" && c.body.space_id === "spc_test_makers"));
+
+    // Leaving a Space resets user status to waiting via /api/v1/users instead of /events/space-left
+    const leaveRes = await wired.request(`/api/spaces/${realSpace.id}/leave`, {
+      method: "POST",
+      headers: { cookie: `see_session=${token}` },
+    });
+    assert.equal(leaveRes.status, 200);
+    assert.ok(!remoteCalls.some((c) => c.url.includes("/events/space-left")));
+    assert.ok(remoteCalls.some((c) => c.method === "POST" && c.url === "http://matching.internal:8000/api/v1/users" && c.body.status === "waiting"));
 
     // /api/config exposes chatWsUrl without secrets
     const cfgRes = await wired.request("/api/config", { headers: { cookie: `see_session=${token}` } });
