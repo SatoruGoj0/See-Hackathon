@@ -1,0 +1,803 @@
+import type pg from "pg";
+import {
+  cleanText,
+  internationalOptIn,
+  LIMITS,
+  normalizeCity,
+  normalizeIntentions,
+  normalizeInterests,
+  type FeedScope,
+  type Mode,
+  type ProfileUpdate,
+  type RsvpStatus,
+} from "../../shared/validation.ts";
+
+/** SQL expression for a keyset pagination cursor (see parseCursor in shared/validation.ts). */
+export const cursorSql = (alias: string) =>
+  `to_char(${alias}.created_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"') || '~' || ${alias}.id`;
+
+export type AuthorRow = {
+  id: string;
+  name: string;
+  initials: string | null;
+  avatar_url: string | null;
+  hue: number;
+  is_persona: boolean;
+};
+
+export type UserRecord = {
+  id: string;
+  email: string | null;
+  display_name: string;
+  avatar_url: string | null;
+  bio: string | null;
+  age: number | null;
+  is_student: boolean | null;
+  university: string | null;
+  intentions: Mode[];
+  interests: string[];
+  city: string | null;
+  connect_internationally: boolean;
+  onboarded: boolean;
+  space_tour_done: boolean;
+};
+
+export type CreateSpaceInput = {
+  name: string;
+  mode: Mode;
+  description?: string;
+  isDemo?: boolean;
+  personaIds?: string[];
+  memberIds?: string[];
+  matchScore?: number | null;
+  matchReasons?: unknown[];
+  maxMembers?: number;
+  externalRoomId?: string | null;
+  welcomeMessage?: string | null;
+  postIntros?: boolean;
+  respectExits?: boolean;
+};
+
+export type Queryable = Pick<pg.Pool, "query">;
+
+/**
+ * Main database access layer for SEE.
+ * Encapsulates all PostgreSQL reads, writes, and multi-table transactions used by the API,
+ * matching integration, and chat integration.
+ */
+export function createDb(pool: pg.Pool) {
+  const q = <T extends pg.QueryResultRow = any>(text: string, params: unknown[] = [], client: Queryable = pool) =>
+    client.query<T>(text, params);
+
+  /** Runs `fn` inside a database transaction, rolling back automatically on error. */
+  async function withTx<T>(fn: (client: pg.PoolClient) => Promise<T>): Promise<T> {
+    const client = await pool.connect();
+    try {
+      await client.query("BEGIN");
+      const result = await fn(client);
+      await client.query("COMMIT");
+      return result;
+    } catch (error) {
+      await client.query("ROLLBACK").catch(() => {});
+      throw error;
+    } finally {
+      client.release();
+    }
+  }
+
+  function formatUser(row: any): UserRecord {
+    return {
+      ...row,
+      intentions: normalizeIntentions(row.intentions),
+      interests: normalizeInterests(row.interests),
+      city: normalizeCity(row.city),
+      connect_internationally: internationalOptIn(row.connect_internationally),
+    };
+  }
+
+  // ---------- Health ----------
+  async function ping() {
+    await q("SELECT 1");
+  }
+
+  // ---------- Auth & Sessions ----------
+  async function upsertGoogleUser(input: {
+    googleSub: string;
+    email?: string | null;
+    name?: string | null;
+    picture?: string | null;
+  }) {
+    const displayName =
+      cleanText(input.name, LIMITS.displayName) || input.email?.split("@")[0] || "SEE member";
+    const { rows } = await q<{ id: string; onboarded: boolean }>(
+      `INSERT INTO users (google_sub, email, display_name, avatar_url, last_active_at)
+       VALUES ($1, $2, $3, $4, now())
+       ON CONFLICT (google_sub) DO UPDATE
+         SET email = EXCLUDED.email,
+             avatar_url = EXCLUDED.avatar_url,
+             last_active_at = now()
+       RETURNING id, onboarded`,
+      [input.googleSub, input.email ?? null, displayName, input.picture ?? null],
+    );
+    return rows[0]!;
+  }
+
+  async function createSession(tokenHash: string, userId: string, sessionDays: number) {
+    await q(`DELETE FROM sessions WHERE expires_at < now()`);
+    await q(
+      `INSERT INTO sessions (token, user_id, expires_at) VALUES ($1, $2, now() + make_interval(days => $3))`,
+      [tokenHash, userId, sessionDays],
+    );
+  }
+
+  async function getSessionUserId(tokenHash: string): Promise<string | null> {
+    const { rows } = await q<{ user_id: string }>(
+      `SELECT user_id FROM sessions WHERE token = $1 AND expires_at > now()`,
+      [tokenHash],
+    );
+    return rows[0]?.user_id ?? null;
+  }
+
+  async function deleteSession(tokenHash: string) {
+    await q(`DELETE FROM sessions WHERE token = $1`, [tokenHash]);
+  }
+
+  // ---------- Users & Profiles ----------
+  async function getUserById(userId: string): Promise<UserRecord | null> {
+    const { rows } = await q(
+      `SELECT id, email, display_name, avatar_url, bio, age, is_student, university,
+              intentions, interests, city, connect_internationally, onboarded, space_tour_done
+       FROM users WHERE id = $1`,
+      [userId],
+    );
+    return rows[0] ? formatUser(rows[0]) : null;
+  }
+
+  async function getUsersByIds(userIds: string[]): Promise<UserRecord[]> {
+    const unique = [...new Set(userIds.filter(Boolean))];
+    if (!unique.length) return [];
+    const { rows } = await q(
+      `SELECT id, email, display_name, avatar_url, bio, age, is_student, university,
+              intentions, interests, city, connect_internationally, onboarded, space_tour_done
+       FROM users WHERE id = ANY($1::uuid[])`,
+      [unique],
+    );
+    return rows.map(formatUser);
+  }
+
+  async function updateUserProfile(userId: string, patch: ProfileUpdate): Promise<{ onboarded: boolean }> {
+    const entries = Object.entries(patch);
+    if (entries.length) {
+      // Column names come from parseProfilePatch's fixed allowlist, never straight from the request.
+      const sets = entries.map(([col], i) => `${col} = $${i + 1}`);
+      sets.push("last_active_at = now()");
+      await q(`UPDATE users SET ${sets.join(", ")} WHERE id = $${entries.length + 1}`, [
+        ...entries.map(([, v]) => v),
+        userId,
+      ]);
+    }
+    const { rows } = await q<{ onboarded: boolean }>(`SELECT onboarded FROM users WHERE id = $1`, [userId]);
+    return { onboarded: Boolean(rows[0]?.onboarded) };
+  }
+
+  /**
+   * Returns onboarded users eligible for matching in a given mode, along with their
+   * active non-demo Space count so the Matching Engine can form 4-6 person micro-groups.
+   */
+  async function getMatchableCandidates(opts: {
+    mode: Mode;
+    excludeUserId?: string;
+    city?: string | null;
+    connectInternationally?: boolean;
+    limit?: number;
+  }) {
+    const limit = Math.min(Math.max(opts.limit ?? 100, 1), 500);
+    const { rows } = await q(
+      `SELECT u.id, u.display_name, u.avatar_url, u.bio, u.age, u.is_student, u.university,
+              u.intentions, u.interests, u.city, u.connect_internationally, u.last_active_at,
+              (SELECT count(*)::int
+               FROM space_members sm
+               JOIN spaces s ON s.id = sm.space_id
+               WHERE sm.user_id = u.id AND s.mode = $1 AND NOT s.is_demo AND s.status = 'active') AS active_spaces
+       FROM users u
+       WHERE u.onboarded = true
+         AND $1 = ANY(u.intentions)
+         AND ($2::uuid IS NULL OR u.id <> $2::uuid)
+         AND (
+           $3::text IS NULL
+           OR $4::boolean = true
+           OR u.connect_internationally = true
+           OR lower(COALESCE(u.city, '')) = lower($3)
+         )
+       ORDER BY u.last_active_at DESC NULLS LAST, u.created_at DESC
+       LIMIT $5`,
+      [opts.mode, opts.excludeUserId ?? null, opts.city ?? null, opts.connectInternationally ?? false, limit],
+    );
+    return rows;
+  }
+
+  // ---------- Authors ----------
+  async function getAuthors(
+    userIds: Iterable<string | null>,
+    personaIds: Iterable<string | null>,
+    client: Queryable = pool,
+  ): Promise<AuthorRow[]> {
+    const users = [...new Set([...userIds].filter((x): x is string => !!x))];
+    const personas = [...new Set([...personaIds].filter((x): x is string => !!x))];
+    const [u, p] = await Promise.all([
+      users.length ? q(`SELECT id, display_name, avatar_url FROM users WHERE id = ANY($1::uuid[])`, [users], client) : { rows: [] },
+      personas.length
+        ? q(`SELECT id, name, initials, hue FROM demo_personas WHERE id = ANY($1::uuid[])`, [personas], client)
+        : { rows: [] },
+    ]);
+    return [
+      ...p.rows.map((r: any) => ({
+        id: r.id,
+        name: r.name,
+        initials: r.initials,
+        avatar_url: null,
+        hue: r.hue,
+        is_persona: true,
+      })),
+      ...u.rows.map((r: any) => ({
+        id: r.id,
+        name: r.display_name || "SEE member",
+        initials: null,
+        avatar_url: r.avatar_url,
+        hue: 30,
+        is_persona: false,
+      })),
+    ];
+  }
+
+  // ---------- Spaces & Matching ----------
+  async function isSpaceMember(spaceId: string, userId: string, client: Queryable = pool): Promise<boolean> {
+    const { rowCount } = await q(
+      `SELECT 1 FROM space_members WHERE space_id = $1 AND user_id = $2`,
+      [spaceId, userId],
+      client,
+    );
+    return (rowCount ?? 0) > 0;
+  }
+
+  async function listUserSpaces(userId: string) {
+    const { rows } = await q(
+      `SELECT s.*, (SELECT count(*)::int FROM space_members m WHERE m.space_id = s.id) AS member_count
+       FROM spaces s
+       JOIN space_members m ON m.space_id = s.id AND m.user_id = $1
+       WHERE COALESCE(s.status, 'active') = 'active'
+       ORDER BY s.mode, s.created_at DESC`,
+      [userId],
+    );
+    return rows;
+  }
+
+  async function getSpaceWithMembers(spaceId: string) {
+    const [space, members] = await Promise.all([
+      q(`SELECT * FROM spaces WHERE id = $1`, [spaceId]),
+      q<{ user_id: string }>(`SELECT user_id FROM space_members WHERE space_id = $1 ORDER BY joined_at`, [spaceId]),
+    ]);
+    const s = space.rows[0] ?? null;
+    if (!s) return null;
+    const memberIds = members.rows.map((r) => r.user_id);
+    return { space: s, memberIds, authors: await getAuthors(memberIds, s.persona_ids ?? []) };
+  }
+
+  /**
+   * Creates a real (or demo) Space with matched members, compatibility metadata, optional
+   * SEEGuide welcome message, and member intros, all in one atomic transaction.
+   */
+  async function createSpace(input: CreateSpaceInput) {
+    return withTx(async (client) => {
+      const { rows } = await q(
+        `INSERT INTO spaces (name, mode, description, is_demo, persona_ids, match_score, match_reasons, max_members, external_room_id)
+         VALUES ($1, $2, $3, $4, $5::uuid[], $6, $7::jsonb, $8, $9)
+         RETURNING *`,
+        [
+          input.name,
+          input.mode,
+          input.description ?? "",
+          input.isDemo ?? false,
+          input.personaIds ?? [],
+          input.matchScore ?? null,
+          JSON.stringify(input.matchReasons ?? []),
+          input.maxMembers ?? 6,
+          input.externalRoomId ?? null,
+        ],
+        client,
+      );
+      const space = rows[0]!;
+      const addedMemberIds: string[] = [];
+
+      const members = [...new Set((input.memberIds ?? []).filter(Boolean))];
+      for (const memberId of members) {
+        if (input.respectExits !== false) {
+          const exited = await q(
+            `SELECT 1 FROM space_exits WHERE space_id = $1 AND user_id = $2`,
+            [space.id, memberId],
+            client,
+          );
+          if (exited.rowCount) continue;
+        }
+        const ins = await q<{ user_id: string }>(
+          `INSERT INTO space_members (space_id, user_id) VALUES ($1, $2) ON CONFLICT DO NOTHING RETURNING user_id`,
+          [space.id, memberId],
+          client,
+        );
+        if (ins.rowCount) addedMemberIds.push(memberId);
+      }
+
+      if (input.welcomeMessage?.trim()) {
+        await q(
+          `INSERT INTO messages (space_id, user_id, persona_id, kind, body) VALUES ($1, NULL, NULL, 'guide', $2)`,
+          [space.id, input.welcomeMessage.trim().slice(0, LIMITS.message)],
+          client,
+        );
+      }
+
+      if (input.postIntros !== false && addedMemberIds.length) {
+        const { rows: bios } = await q<{ id: string; bio: string | null }>(
+          `SELECT id, bio FROM users WHERE id = ANY($1::uuid[])`,
+          [addedMemberIds],
+          client,
+        );
+        for (const row of bios) {
+          const intro = row.bio?.trim();
+          if (intro) {
+            await q(
+              `INSERT INTO messages (space_id, user_id, kind, body) VALUES ($1, $2, 'intro', $3)`,
+              [space.id, row.id, intro.slice(0, LIMITS.message)],
+              client,
+            );
+          }
+        }
+      }
+
+      if (addedMemberIds.length) {
+        await q(
+          `UPDATE match_requests
+           SET status = 'matched', matched_space_id = $1, updated_at = now()
+           WHERE user_id = ANY($2::uuid[]) AND mode = $3 AND status = 'pending'`,
+          [space.id, addedMemberIds, space.mode],
+          client,
+        );
+      }
+
+      return { space, addedMemberIds };
+    });
+  }
+
+  /** Adds a single user to an existing Space, respecting `space_exits` and posting their intro. */
+  async function addMemberToSpace(
+    spaceId: string,
+    userId: string,
+    options: { postIntro?: boolean; respectExit?: boolean } = {},
+  ): Promise<{ added: boolean; reason?: "not_found" | "exited" | "already_member" | "full" }> {
+    return withTx(async (client) => {
+      const { rows: spaces } = await q<{ id: string; mode: Mode; max_members: number }>(
+        `SELECT id, mode, COALESCE(max_members, 6) AS max_members FROM spaces WHERE id = $1`,
+        [spaceId],
+        client,
+      );
+      const space = spaces[0];
+      if (!space) return { added: false, reason: "not_found" };
+
+      if (options.respectExit !== false) {
+        const exited = await q(
+          `SELECT 1 FROM space_exits WHERE space_id = $1 AND user_id = $2`,
+          [spaceId, userId],
+          client,
+        );
+        if (exited.rowCount) return { added: false, reason: "exited" };
+      }
+
+      const { rows: countRows } = await q<{ cnt: number }>(
+        `SELECT count(*)::int AS cnt FROM space_members WHERE space_id = $1`,
+        [spaceId],
+        client,
+      );
+      const already = await isSpaceMember(spaceId, userId, client);
+      if (already) return { added: false, reason: "already_member" };
+      if ((countRows[0]?.cnt ?? 0) >= space.max_members) return { added: false, reason: "full" };
+
+      await q(`INSERT INTO space_members (space_id, user_id) VALUES ($1, $2) ON CONFLICT DO NOTHING`, [spaceId, userId], client);
+
+      if (options.postIntro !== false) {
+        const { rows: userRows } = await q<{ bio: string | null }>(`SELECT bio FROM users WHERE id = $1`, [userId], client);
+        const intro = userRows[0]?.bio?.trim();
+        if (intro) {
+          await q(
+            `INSERT INTO messages (space_id, user_id, kind, body) VALUES ($1, $2, 'intro', $3)`,
+            [spaceId, userId, intro.slice(0, LIMITS.message)],
+            client,
+          );
+        }
+      }
+
+      await q(
+        `UPDATE match_requests
+         SET status = 'matched', matched_space_id = $1, updated_at = now()
+         WHERE user_id = $2 AND mode = $3 AND status = 'pending'`,
+        [spaceId, userId, space.mode],
+        client,
+      );
+
+      return { added: true };
+    });
+  }
+
+  /** Leave a Space voluntarily; records the exit so automatic assignment never re-adds the user. */
+  async function removeMemberFromSpace(spaceId: string, userId: string): Promise<boolean> {
+    return withTx(async (client) => {
+      const del = await q(`DELETE FROM space_members WHERE space_id = $1 AND user_id = $2`, [spaceId, userId], client);
+      if (!del.rowCount) return false;
+      await q(
+        `INSERT INTO space_exits (space_id, user_id) VALUES ($1, $2)
+         ON CONFLICT (space_id, user_id) DO UPDATE SET left_at = now()`,
+        [spaceId, userId],
+        client,
+      );
+      return true;
+    });
+  }
+
+  async function clearSpaceChatForUser(spaceId: string, userId: string): Promise<boolean> {
+    const res = await q(
+      `UPDATE space_members SET cleared_at = now() WHERE space_id = $1 AND user_id = $2`,
+      [spaceId, userId],
+    );
+    return (res.rowCount ?? 0) > 0;
+  }
+
+  /**
+   * Fallback assignment into demo Spaces matching the user's intentions (skipping exited Spaces).
+   * Used when no external Matching Engine VPS is configured or reachable yet.
+   */
+  async function assignDemoSpaces(userId: string): Promise<string[]> {
+    return withTx(async (client) => {
+      const { rows: joined } = await q<{ space_id: string }>(
+        `WITH ins AS (
+           INSERT INTO space_members (space_id, user_id)
+           SELECT s.id, u.id FROM spaces s JOIN users u ON u.id = $1
+           WHERE s.is_demo AND s.mode = ANY(u.intentions)
+             AND NOT EXISTS (SELECT 1 FROM space_exits e WHERE e.space_id = s.id AND e.user_id = u.id)
+           ON CONFLICT DO NOTHING RETURNING space_id)
+         SELECT space_id FROM ins`,
+        [userId],
+        client,
+      );
+      if (!joined.length) return [];
+      const { rows } = await q<{ bio: string | null }>(`SELECT bio FROM users WHERE id = $1`, [userId], client);
+      const intro = rows[0]?.bio?.trim();
+      if (intro) {
+        for (const j of joined) {
+          await q(
+            `INSERT INTO messages (space_id, user_id, kind, body) VALUES ($1, $2, 'intro', $3)`,
+            [j.space_id, userId, intro.slice(0, LIMITS.message)],
+            client,
+          );
+        }
+      }
+      return joined.map((j) => j.space_id);
+    });
+  }
+
+  async function upsertMatchRequest(
+    userId: string,
+    mode: Mode,
+    opts: { minGroupSize?: number; maxGroupSize?: number } = {},
+  ) {
+    const user = await getUserById(userId);
+    if (!user) return null;
+    const minSize = opts.minGroupSize ?? 4;
+    const maxSize = opts.maxGroupSize ?? 6;
+    const { rows } = await q(
+      `INSERT INTO match_requests (user_id, mode, interests, city, connect_internationally, min_group_size, max_group_size, status)
+       VALUES ($1, $2, $3, $4, $5, $6, $7, 'pending')
+       ON CONFLICT (user_id, mode) WHERE status = 'pending' DO UPDATE
+         SET interests = EXCLUDED.interests,
+             city = EXCLUDED.city,
+             connect_internationally = EXCLUDED.connect_internationally,
+             min_group_size = EXCLUDED.min_group_size,
+             max_group_size = EXCLUDED.max_group_size,
+             updated_at = now()
+       RETURNING *`,
+      [userId, mode, user.interests, user.city, user.connect_internationally, minSize, maxSize],
+    );
+    return rows[0]!;
+  }
+
+  async function listPendingMatchRequests(mode?: Mode, limit = 100) {
+    const capped = Math.min(Math.max(limit, 1), 500);
+    const { rows } = await q(
+      `SELECT r.*, u.display_name, u.age, u.is_student, u.university, u.bio
+       FROM match_requests r
+       JOIN users u ON u.id = r.user_id
+       WHERE r.status = 'pending'
+         AND ($1::text IS NULL OR r.mode = $1)
+       ORDER BY r.created_at ASC
+       LIMIT $2`,
+      [mode ?? null, capped],
+    );
+    return rows;
+  }
+
+  // ---------- Feeds (Posts, Likes, Comments) ----------
+  async function canSeePost(postId: string, userId: string): Promise<boolean> {
+    const { rowCount } = await q(
+      `SELECT 1 FROM posts p JOIN users u ON u.id = $2
+       WHERE p.id = $1 AND (p.mode = ANY(u.intentions) OR p.user_id = u.id)`,
+      [postId, userId],
+    );
+    return (rowCount ?? 0) > 0;
+  }
+
+  async function listPosts(opts: {
+    userId: string;
+    mode: Mode;
+    scope: FeedScope;
+    before: { ts: string; id: string } | null;
+    limit: number;
+  }) {
+    const { rows } = await q(
+      `WITH me AS (SELECT id, intentions FROM users WHERE id = $1),
+       my_spaces AS (SELECT space_id FROM space_members WHERE user_id = $1),
+       net_users AS (SELECT user_id FROM space_members WHERE space_id IN (SELECT space_id FROM my_spaces) UNION SELECT $1::uuid),
+       net_personas AS (SELECT DISTINCT unnest(persona_ids) AS pid FROM spaces WHERE id IN (SELECT space_id FROM my_spaces))
+       SELECT p.id, p.mode, p.user_id, p.persona_id, p.tag, p.body, p.created_at, ${cursorSql("p")} AS cursor,
+         COALESCE((SELECT json_agg(l.user_id) FROM post_likes l WHERE l.post_id = p.id), '[]') AS likes,
+         COALESCE((SELECT json_agg(json_build_object('id', cm.id, 'user_id', cm.user_id, 'persona_id', cm.persona_id, 'body', cm.body, 'created_at', cm.created_at) ORDER BY cm.created_at)
+                   FROM comments cm WHERE cm.post_id = p.id), '[]') AS comments
+       FROM posts p, me
+       WHERE p.mode = $2
+         AND (p.mode = ANY(me.intentions) OR p.user_id = me.id)
+         AND (COALESCE(p.user_id IN (SELECT user_id FROM net_users), false)
+              OR COALESCE(p.persona_id IN (SELECT pid FROM net_personas), false)) = $3
+         AND ($4::timestamptz IS NULL OR (p.created_at, p.id) < ($4::timestamptz, $5::uuid))
+       ORDER BY p.created_at DESC, p.id DESC
+       LIMIT $6`,
+      [opts.userId, opts.mode, opts.scope === "in", opts.before?.ts ?? null, opts.before?.id ?? null, opts.limit + 1],
+    );
+    const items = rows.slice(0, opts.limit);
+    const authors = await getAuthors(
+      items.flatMap((p) => [p.user_id, ...p.comments.map((cm: any) => cm.user_id)]),
+      items.flatMap((p) => [p.persona_id, ...p.comments.map((cm: any) => cm.persona_id)]),
+    );
+    return {
+      items,
+      authors,
+      next: rows.length > opts.limit ? items[items.length - 1]!.cursor : null,
+    };
+  }
+
+  async function createPost(userId: string, input: { mode: Mode; tag: string; body: string }) {
+    const { rows: me } = await q<{ intentions: string[] }>(`SELECT intentions FROM users WHERE id = $1`, [userId]);
+    if (!normalizeIntentions(me[0]?.intentions).includes(input.mode)) {
+      return { ok: false as const, error: "Choose this intention in your profile first" };
+    }
+    const { rows } = await q<{ id: string }>(
+      `INSERT INTO posts (mode, user_id, tag, body) VALUES ($1, $2, $3, $4) RETURNING id`,
+      [input.mode, userId, input.tag, input.body],
+    );
+    return { ok: true as const, id: rows[0]!.id };
+  }
+
+  async function deletePost(postId: string, userId: string) {
+    await q(`DELETE FROM posts WHERE id = $1 AND user_id = $2`, [postId, userId]);
+  }
+
+  async function togglePostLike(postId: string, userId: string) {
+    const del = await q(`DELETE FROM post_likes WHERE post_id = $1 AND user_id = $2`, [postId, userId]);
+    if (!del.rowCount) {
+      await q(`INSERT INTO post_likes (post_id, user_id) VALUES ($1, $2) ON CONFLICT DO NOTHING`, [postId, userId]);
+    }
+  }
+
+  async function createComment(postId: string, userId: string, body: string) {
+    await q(`INSERT INTO comments (post_id, user_id, body) VALUES ($1, $2, $3)`, [postId, userId, body]);
+  }
+
+  // ---------- Messages ----------
+  async function getSpaceMessages(opts: {
+    spaceId: string;
+    userId: string;
+    before: { ts: string; id: string } | null;
+    after: { ts: string; id: string } | null;
+    limit: number;
+  }) {
+    const { rows: member } = await q<{ cleared_at: string | null }>(
+      `SELECT cleared_at FROM space_members WHERE space_id = $1 AND user_id = $2`,
+      [opts.spaceId, opts.userId],
+    );
+    if (!member[0]) return null;
+    const cleared = member[0].cleared_at;
+
+    let rows: any[];
+    if (opts.after) {
+      ({ rows } = await q(
+        `SELECT m.*, ${cursorSql("m")} AS cursor FROM messages m
+         WHERE m.space_id = $1 AND ($2::timestamptz IS NULL OR m.created_at > $2)
+           AND m.created_at >= $3::timestamptz - interval '5 seconds'
+         ORDER BY m.created_at ASC, m.id ASC LIMIT $4`,
+        [opts.spaceId, cleared, opts.after.ts, opts.limit + 1],
+      ));
+    } else {
+      ({ rows } = await q(
+        `SELECT m.*, ${cursorSql("m")} AS cursor FROM messages m
+         WHERE m.space_id = $1 AND ($2::timestamptz IS NULL OR m.created_at > $2)
+           AND ($3::timestamptz IS NULL OR (m.created_at, m.id) < ($3::timestamptz, $4::uuid))
+         ORDER BY m.created_at DESC, m.id DESC LIMIT $5`,
+        [opts.spaceId, cleared, opts.before?.ts ?? null, opts.before?.id ?? null, opts.limit + 1],
+      ));
+    }
+    const hasMore = rows.length > opts.limit;
+    const items = rows.slice(0, opts.limit);
+    if (!opts.after) items.reverse();
+    const authors = await getAuthors(
+      items.map((m) => m.user_id),
+      items.map((m) => m.persona_id),
+    );
+    return { items, authors, hasMore };
+  }
+
+  async function createMessage(input: {
+    spaceId: string;
+    userId?: string | null;
+    personaId?: string | null;
+    kind: "text" | "guide" | "intro";
+    body: string;
+  }) {
+    const { rows } = await q<{ id: string; space_id: string; user_id: string | null; kind: string; body: string; created_at: string; cursor: string }>(
+      `INSERT INTO messages (space_id, user_id, persona_id, kind, body)
+       VALUES ($1, $2, $3, $4, $5)
+       RETURNING id, space_id, user_id, kind, body, created_at, ${cursorSql("messages")} AS cursor`,
+      [input.spaceId, input.userId ?? null, input.personaId ?? null, input.kind, input.body],
+    );
+    return rows[0]!;
+  }
+
+  // ---------- Games ----------
+  async function listSpaceGames(spaceId: string, userId: string) {
+    const { rows } = await q(
+      `SELECT g.id, g.user_id, g.type, g.options, g.revealed, g.created_at,
+         CASE WHEN g.revealed OR g.user_id = $2 THEN g.lie_index END AS lie_index,
+         COALESCE((SELECT json_agg(json_build_object('user_id', v.user_id, 'choice', v.choice)) FROM game_votes v WHERE v.game_id = g.id), '[]') AS votes
+       FROM games g WHERE g.space_id = $1 ORDER BY g.created_at DESC LIMIT 30`,
+      [spaceId, userId],
+    );
+    return { items: rows, authors: await getAuthors(rows.map((g) => g.user_id), []) };
+  }
+
+  async function createGame(input: {
+    spaceId: string;
+    userId: string;
+    type: "two_truths" | "would_you_rather";
+    options: string[];
+    lieIndex: number | null;
+  }) {
+    const { rows } = await q<{ id: string }>(
+      `INSERT INTO games (space_id, user_id, type, options, lie_index) VALUES ($1, $2, $3, $4, $5) RETURNING id`,
+      [input.spaceId, input.userId, input.type, input.options, input.lieIndex],
+    );
+    return rows[0]!;
+  }
+
+  async function getGameById(gameId: string) {
+    const { rows } = await q<{ space_id: string; user_id: string; options: string[]; type: string; revealed: boolean }>(
+      `SELECT space_id, user_id, options, type, revealed FROM games WHERE id = $1`,
+      [gameId],
+    );
+    return rows[0] ?? null;
+  }
+
+  async function castGameVote(gameId: string, userId: string, choice: number) {
+    await q(
+      `INSERT INTO game_votes (game_id, user_id, choice) VALUES ($1, $2, $3)
+       ON CONFLICT (game_id, user_id) DO UPDATE SET choice = EXCLUDED.choice`,
+      [gameId, userId, choice],
+    );
+  }
+
+  async function revealGame(gameId: string, userId: string) {
+    await q(`UPDATE games SET revealed = true WHERE id = $1 AND user_id = $2`, [gameId, userId]);
+  }
+
+  // ---------- Meetups ----------
+  async function listSpaceMeetups(spaceId: string) {
+    const { rows } = await q(
+      `SELECT mt.*,
+         COALESCE((SELECT json_agg(json_build_object('user_id', r.user_id, 'status', r.status))
+                   FROM meetup_rsvps r WHERE r.meetup_id = mt.id), '[]') AS rsvps
+       FROM meetups mt
+       WHERE mt.space_id = $1
+       ORDER BY mt.scheduled_at ASC`,
+      [spaceId],
+    );
+    return {
+      items: rows,
+      authors: await getAuthors(
+        rows.flatMap((m) => [m.creator_id, ...(m.rsvps ?? []).map((r: any) => r.user_id)]),
+        [],
+      ),
+    };
+  }
+
+  async function createMeetup(input: {
+    spaceId: string;
+    creatorId: string;
+    title: string;
+    locationName: string;
+    address: string | null;
+    scheduledAt: string;
+  }) {
+    const { rows } = await q(
+      `INSERT INTO meetups (space_id, creator_id, title, location_name, address, scheduled_at)
+       VALUES ($1, $2, $3, $4, $5, $6)
+       RETURNING *`,
+      [input.spaceId, input.creatorId, input.title, input.locationName, input.address, input.scheduledAt],
+    );
+    const meetup = rows[0]!;
+    await q(
+      `INSERT INTO meetup_rsvps (meetup_id, user_id, status) VALUES ($1, $2, 'going') ON CONFLICT DO NOTHING`,
+      [meetup.id, input.creatorId],
+    );
+    return meetup;
+  }
+
+  async function getMeetupById(meetupId: string) {
+    const { rows } = await q<{ id: string; space_id: string }>(`SELECT id, space_id FROM meetups WHERE id = $1`, [meetupId]);
+    return rows[0] ?? null;
+  }
+
+  async function rsvpMeetup(meetupId: string, userId: string, status: RsvpStatus) {
+    await q(
+      `INSERT INTO meetup_rsvps (meetup_id, user_id, status, updated_at)
+       VALUES ($1, $2, $3, now())
+       ON CONFLICT (meetup_id, user_id) DO UPDATE SET status = EXCLUDED.status, updated_at = now()`,
+      [meetupId, userId, status],
+    );
+  }
+
+  return {
+    withTx,
+    ping,
+    upsertGoogleUser,
+    createSession,
+    getSessionUserId,
+    deleteSession,
+    getUserById,
+    getUsersByIds,
+    updateUserProfile,
+    getMatchableCandidates,
+    getAuthors,
+    isSpaceMember,
+    listUserSpaces,
+    getSpaceWithMembers,
+    createSpace,
+    addMemberToSpace,
+    removeMemberFromSpace,
+    clearSpaceChatForUser,
+    assignDemoSpaces,
+    upsertMatchRequest,
+    listPendingMatchRequests,
+    canSeePost,
+    listPosts,
+    createPost,
+    deletePost,
+    togglePostLike,
+    createComment,
+    getSpaceMessages,
+    createMessage,
+    listSpaceGames,
+    createGame,
+    getGameById,
+    castGameVote,
+    revealGame,
+    listSpaceMeetups,
+    createMeetup,
+    getMeetupById,
+    rsvpMeetup,
+  };
+}
+
+export type Db = ReturnType<typeof createDb>;

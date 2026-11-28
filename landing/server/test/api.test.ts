@@ -7,6 +7,8 @@ import { randomBytes, randomUUID } from "node:crypto";
 import { after, before, describe, it } from "node:test";
 import pg from "pg";
 import { createApp, hashToken } from "../src/app.ts";
+import { loadConfig } from "../src/config.ts";
+import { createDb } from "../src/db.ts";
 import { migrate } from "../src/migrate.ts";
 
 const DB = process.env["TEST_DATABASE_URL"];
@@ -196,5 +198,158 @@ describe("SEE API", { skip: !DB && "set TEST_DATABASE_URL to run API tests" }, (
     const a = await user("Prober");
     assert.equal((await a.call("/spaces/not-a-uuid/messages")).status, 404);
     assert.equal((await a.call("/posts/1%3BDROP%20TABLE%20users/like", { method: "POST" })).status, 404);
+  });
+
+  it("loads env config for DB, Matching Engine VPS, and Chat VPS", () => {
+    const cfg = loadConfig({
+      APP_URL: "https://see.example.com",
+      ALLOWED_ORIGINS: "https://app.vercel.app, https://demo.lovable.app",
+      DB_HOST: "10.0.0.5",
+      DB_PORT: "5432",
+      DB_NAME: "see",
+      DB_USER: "see_api",
+      DB_PASSWORD: "secret",
+      DB_SSL: "require",
+      MATCHING_ENGINE_URL: "10.0.0.10:8000",
+      CHAT_SERVER_URL: "https://chat.example.com/",
+      INTERNAL_API_KEY: "shared-secret",
+    });
+    assert.equal(cfg.db.host, "10.0.0.5");
+    assert.equal(cfg.db.sslMode, "require");
+    assert.equal(cfg.matching.url, "http://10.0.0.10:8000");
+    assert.equal(cfg.chat.url, "https://chat.example.com");
+    assert.equal(cfg.chat.wsUrl, "wss://chat.example.com");
+    assert.deepEqual(cfg.allowedOrigins, [
+      "https://see.example.com",
+      "https://app.vercel.app",
+      "https://demo.lovable.app",
+    ]);
+  });
+
+  it("supports internal DB/matching/chat endpoints, meetups, and allowed CORS origins", async () => {
+    const remoteCalls: { url: string; headers: Record<string, string>; body: any }[] = [];
+    const mockFetch: typeof fetch = async (input, init) => {
+      const url = typeof input === "string" ? input : input.toString();
+      const headers = Object.fromEntries(new Headers(init?.headers).entries());
+      const parsedBody = init?.body ? JSON.parse(init.body.toString()) : null;
+      remoteCalls.push({ url, headers, body: parsedBody });
+      if (url.endsWith("/health")) return new Response(JSON.stringify({ ok: true }), { status: 200 });
+      if (url.endsWith("/match")) {
+        return new Response(
+          JSON.stringify({
+            spaces: [
+              {
+                name: "Tbilisi Makers",
+                mode: "collaboration",
+                description: "Matched by engine",
+                memberIds: [parsedBody.user_id],
+                matchScore: 91,
+                matchReasons: ["Shared interests: AI, Design"],
+                welcomeMessage: "Welcome to Tbilisi Makers!",
+              },
+            ],
+          }),
+          { status: 200 },
+        );
+      }
+      return new Response(JSON.stringify({ ok: true }), { status: 200 });
+    };
+
+    const wired = createApp({
+      pool,
+      appUrl: APP_URL,
+      allowedOrigins: ["https://see-app.vercel.app"],
+      internalApiKey: "secret-key-123",
+      matching: { url: "http://matching.internal:8000", apiKey: "m-key", timeoutMs: 2000 },
+      chat: { url: "http://chat.internal:8001", wsUrl: "wss://chat.internal/ws", apiKey: "c-key", timeoutMs: 2000, proxyMessages: false },
+      fetch: mockFetch,
+    });
+
+    // CORS preflight allowed for configured Vercel origin, blocked for unknown origin
+    const preflight = await wired.request("/api/me", {
+      method: "OPTIONS",
+      headers: { origin: "https://see-app.vercel.app" },
+    });
+    assert.equal(preflight.status, 204);
+    assert.equal(preflight.headers.get("access-control-allow-origin"), "https://see-app.vercel.app");
+
+    const badOrigin = await wired.request("/api/me", {
+      method: "PATCH",
+      headers: { origin: "https://evil.example", "content-type": "application/json" },
+      body: JSON.stringify({ bio: "x" }),
+    });
+    assert.equal(badOrigin.status, 403);
+
+    // Create a user directly and onboard through the wired app (triggers Matching Engine + Chat sync)
+    const uid = randomUUID();
+    await pool.query(`INSERT INTO users (id, google_sub, display_name) VALUES ($1,$2,$3)`, [uid, `sub-${uid}`, "Nika"]);
+    const token = randomBytes(32).toString("hex");
+    await pool.query(`INSERT INTO sessions (token, user_id, expires_at) VALUES ($1,$2, now() + interval '1 day')`, [hashToken(token), uid]);
+
+    const patchRes = await wired.request("/api/me", {
+      method: "PATCH",
+      headers: { cookie: `see_session=${token}`, origin: "https://see-app.vercel.app", "content-type": "application/json" },
+      body: JSON.stringify({
+        age: 24,
+        intentions: ["collaboration"],
+        interests: ["AI", "Design"],
+        city: "Tbilisi",
+        bio: "Building SEE!",
+        onboarded: true,
+      }),
+    });
+    assert.equal(patchRes.status, 200);
+    assert.ok(remoteCalls.some((c) => c.url === "http://matching.internal:8000/match"));
+    assert.ok(remoteCalls.some((c) => c.url === "http://chat.internal:8001/rooms/sync"));
+
+    const mySpaces = (await (await wired.request("/api/spaces", { headers: { cookie: `see_session=${token}` } })).json()) as any[];
+    const realSpace = mySpaces.find((s) => s.name === "Tbilisi Makers");
+    assert.ok(realSpace, "matched Space was created in DB");
+    assert.equal(realSpace.match_score, 91);
+
+    // Internal endpoints require key
+    assert.equal((await wired.request("/api/internal/health")).status, 401);
+    const intHealth = await wired.request("/api/internal/health", { headers: { "x-internal-key": "secret-key-123" } });
+    assert.equal(intHealth.status, 200);
+    const candidatesRes = await wired.request("/api/internal/matching/candidates?mode=collaboration&city=Tbilisi", {
+      headers: { authorization: "Bearer secret-key-123" },
+    });
+    assert.equal(candidatesRes.status, 200);
+    const candidatesJson = (await candidatesRes.json()) as { items: any[] };
+    assert.ok(candidatesJson.items.some((u) => u.id === uid));
+
+    // Chat VPS posts a SEEGuide message via internal API
+    const guideMsg = await wired.request(`/api/internal/spaces/${realSpace.id}/messages`, {
+      method: "POST",
+      headers: { "x-internal-key": "secret-key-123", "content-type": "application/json" },
+      body: JSON.stringify({ kind: "guide", body: "Time to pick a cafe!" }),
+    });
+    assert.equal(guideMsg.status, 201);
+
+    // Meetups in the Space
+    const db = createDb(pool);
+    assert.equal(await db.isSpaceMember(realSpace.id, uid), true);
+    const meetupRes = await wired.request(`/api/spaces/${realSpace.id}/meetups`, {
+      method: "POST",
+      headers: { cookie: `see_session=${token}`, "content-type": "application/json" },
+      body: JSON.stringify({ title: "Kickoff Coffee", location_name: "Stamba", scheduled_at: "2026-12-10T17:00:00Z" }),
+    });
+    assert.equal(meetupRes.status, 201);
+    const { meetup } = (await meetupRes.json()) as { meetup: { id: string } };
+    const rsvpRes = await wired.request(`/api/meetups/${meetup.id}/rsvp`, {
+      method: "POST",
+      headers: { cookie: `see_session=${token}`, "content-type": "application/json" },
+      body: JSON.stringify({ status: "going" }),
+    });
+    assert.equal(rsvpRes.status, 200);
+
+    // /api/config exposes chatWsUrl without secrets
+    const cfgRes = await wired.request("/api/config", { headers: { cookie: `see_session=${token}` } });
+    assert.equal(cfgRes.status, 200);
+    assert.deepEqual(await cfgRes.json(), {
+      matchingConfigured: true,
+      chatConfigured: true,
+      chatWsUrl: "wss://chat.internal/ws",
+    });
   });
 });

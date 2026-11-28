@@ -17,6 +17,9 @@ export const LIMITS = {
   comment: 800,
   message: 2000,
   gameOption: 200,
+  meetupTitle: 120,
+  meetupLocation: 160,
+  meetupAddress: 200,
   ageMin: 16,
   ageMax: 99,
 } as const;
@@ -146,6 +149,44 @@ export function parseNewGame(input: unknown): Result<NewGame> {
 export function parseVoteChoice(input: unknown, optionCount: number): Result<number> {
   const choice = Number(asInput(input)["choice"]);
   return Number.isInteger(choice) && choice >= 0 && choice < optionCount ? ok(choice) : err("Pick one of the options");
+}
+
+export const RSVP_STATUSES = ["going", "maybe", "declined"] as const;
+export type RsvpStatus = (typeof RSVP_STATUSES)[number];
+
+export function parseNewMeetup(
+  input: unknown,
+): Result<{ title: string; location_name: string; address: string | null; scheduled_at: string }> {
+  const b = asInput(input);
+  const title = cleanText(b["title"], LIMITS.meetupTitle);
+  const location_name = cleanText(b["location_name"], LIMITS.meetupLocation);
+  const address = cleanText(b["address"], LIMITS.meetupAddress) || null;
+  const rawDate = typeof b["scheduled_at"] === "string" ? b["scheduled_at"].trim() : "";
+  const ms = Date.parse(rawDate);
+  if (!title) return err("Give the meetup a title");
+  if (!location_name) return err("Add a meetup place");
+  if (!rawDate || Number.isNaN(ms)) return err("Choose a valid date and time");
+  return ok({ title, location_name, address, scheduled_at: new Date(ms).toISOString() });
+}
+
+export function parseMeetupRsvp(input: unknown): Result<RsvpStatus> {
+  const status = asInput(input)["status"];
+  return typeof status === "string" && (RSVP_STATUSES as readonly string[]).includes(status)
+    ? ok(status as RsvpStatus)
+    : err("Choose going, maybe, or declined");
+}
+
+export function parseMatchRequest(
+  input: unknown,
+): Result<{ mode: Mode; min_group_size: number; max_group_size: number }> {
+  const b = asInput(input);
+  const mode = b["mode"];
+  if (!isMode(mode)) return err("Choose friendship or collaboration");
+  const minRaw = b["min_group_size"] === undefined ? 4 : Number(b["min_group_size"]);
+  const maxRaw = b["max_group_size"] === undefined ? 6 : Number(b["max_group_size"]);
+  if (!Number.isInteger(minRaw) || minRaw < 2 || minRaw > 6) return err("Minimum group size must be 2 to 6");
+  if (!Number.isInteger(maxRaw) || maxRaw < minRaw || maxRaw > 6) return err("Maximum group size must be between minimum and 6");
+  return ok({ mode, min_group_size: minRaw, max_group_size: maxRaw });
 }
 
 /** Page size from a query string value, clamped to [1, max]. */
