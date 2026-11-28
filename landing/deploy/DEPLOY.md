@@ -5,19 +5,20 @@
 ## Как это устроено
 
 ```
-браузер ──HTTPS──> nginx ─┬─ /api/*  ──> API (порт 8787) ──> общая база SEE (Postgres)
+браузер ──HTTPS──> nginx ─┬─ /api/*  ──> API (порт 8787) ──> Postgres (в Docker)
+                          │                    ↕ HTTP
+                          │        движок матчинга и чат-сервер (отдельные серверы)
                           └─ всё остальное ──> веб-приложение (порт 3000)
 ```
 
 API и веб-приложение запускаются в Docker. nginx стоит перед ними, отвечает за HTTPS
 и раздаёт запросы. Снаружи открыты только порты 80 и 443.
 
-База — общая база SEE: её схема лежит в корне репозитория, в `migrations/`.
-Есть два варианта:
-- **База в Docker на этом же сервере.** Проще всего для начала: в `.env` стоит `COMPOSE_PROFILES=db`,
-  и `docker compose` сам поднимает Postgres и применяет миграции.
-- **Отдельный сервер базы** (как в README корня репозитория). Тогда в `.env` вместо
-  `COMPOSE_PROFILES` указывается `DATABASE_URL`, а сертификат сервера базы кладётся в `certs/root.crt`.
+Postgres запускается в Docker рядом с API. Таблицы создаёт сам API при старте: он применяет
+новые файлы из `server/migrations/`. Можно подключить и внешнюю базу: `DATABASE_URL` в `.env`.
+
+Spaces создаёт движок матчинга. API сам обращается к нему после онбординга (`MATCHING_ENGINE_URL`),
+а движок и чат-сервер обращаются к API через `/api/internal/*` с ключом `INTERNAL_API_KEY`.
 
 Вход в приложение: по почте и паролю или через Google. Регистрироваться можно с 16 лет.
 
@@ -86,14 +87,13 @@ nano .env
 | Переменная | Что указать |
 | --- | --- |
 | `APP_URL` | адрес сайта, например `https://app.getseeapp.com` |
-| `ENCRYPTION_KEYS` | `1:` и ключ из `openssl rand -base64 32`. Тот же ключ, что у чат-сервиса |
 | `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET` | данные из шага 2. Можно оставить пустыми: тогда работает только вход по почте |
-| `POSTGRES_PASSWORD`, `SEE_OWNER_PASSWORD`, `SEE_APP_PASSWORD` | для базы в Docker: три разных длинных пароля, например из `openssl rand -hex 24` |
-| `DATABASE_URL` | только для отдельного сервера базы, вместо `COMPOSE_PROFILES=db` |
+| `POSTGRES_PASSWORD` | пароль базы в Docker, например из `openssl rand -hex 24` |
+| `DATABASE_URL` | только для внешней базы; для базы в Docker оставьте пустым |
+| `MATCHING_ENGINE_URL`, `MATCHING_ENGINE_API_KEY` | адрес и ключ движка матчинга |
+| `CHAT_SERVER_URL`, `CHAT_SERVER_API_KEY` | адрес и ключ чат-сервера (можно оставить пустыми) |
+| `INTERNAL_API_KEY` | общий секрет, с которым движок и чат-сервер вызывают `/api/internal/*`: `openssl rand -hex 32` |
 | `RESEND_API_KEY`, `EMAIL_FROM` | ключ Resend и адрес отправителя для писем (подтверждение почты, сброс пароля). Без ключа письма печатаются в лог API |
-
-**Сохраните `ENCRYPTION_KEYS` в надёжном месте.** Без этого ключа сообщения в чатах и интро
-прочитать нельзя.
 
 Запустите:
 
@@ -104,13 +104,12 @@ docker compose up -d --build
 Первая сборка занимает 3–5 минут. Проверить, что всё поднялось:
 
 ```bash
-docker compose ps                        # у db и api статус healthy, migrate завершился (Exited 0)
+docker compose ps                        # у db и api статус healthy
 curl http://127.0.0.1:8787/api/health    # {"ok":true}
 curl -I http://127.0.0.1:3000            # HTTP/1.1 200
 ```
 
-Таблицы создаёт сервис `migrate`: он применяет файлы из `migrations/` в корне репозитория.
-Миграция `0005` удаляет старые демо-Spaces и посты. Spaces создаёт сервис матчинга.
+Миграция `0005` добавляет вход по почте и удаляет демо-Spaces, демо-участников и их посты.
 
 ### Письма через Resend
 
@@ -159,7 +158,7 @@ git pull                         # или скопируйте новую вер
 docker compose up -d --build
 ```
 
-Если в новой версии есть новые файлы в `migrations/`, сервис `migrate` применит их сам.
+Если в новой версии есть новые файлы в `server/migrations/`, API применит их при старте.
 
 ## Резервные копии базы
 
@@ -167,13 +166,13 @@ docker compose up -d --build
 
 ```bash
 sudo mkdir -p /var/backups/see && sudo chown $USER /var/backups/see
-( crontab -l 2>/dev/null; echo '30 3 * * * cd /opt/see && docker compose exec -T db pg_dump -U postgres see | gzip > /var/backups/see/see-$(date +\%F).sql.gz && find /var/backups/see -mtime +14 -delete' ) | crontab -
+( crontab -l 2>/dev/null; echo '30 3 * * * cd /opt/see && docker compose exec -T db pg_dump -U see see | gzip > /var/backups/see/see-$(date +\%F).sql.gz && find /var/backups/see -mtime +14 -delete' ) | crontab -
 ```
 
 Восстановить из копии:
 
 ```bash
-gunzip -c /var/backups/see/see-2026-11-28.sql.gz | docker compose exec -T db psql -U postgres see
+gunzip -c /var/backups/see/see-2026-11-28.sql.gz | docker compose exec -T db psql -U see see
 ```
 
 Храните копии не только на этом сервере.
@@ -186,7 +185,7 @@ gunzip -c /var/backups/see/see-2026-11-28.sql.gz | docker compose exec -T db psq
 | 502 Bad Gateway | `docker compose ps`, `docker compose logs --tail=100 web api` |
 | Вход через Google возвращает на `/auth?error=1` | redirect URI в Google должен совпадать с `APP_URL` до символа |
 | API не стартует | `docker compose logs api`: обычно пустая переменная в `.env` |
-| `migrate` завершился с ошибкой | `docker compose logs migrate`: какая миграция и почему |
+| Миграция не прошла | `docker compose logs api`: строка `Migration … failed` |
 | Вход по почте пишет «Too many attempts» | 10 неверных паролей подряд: вход для этой почты закрыт на 15 минут |
 | Не приходят письма | `docker compose logs api`; домен в Resend должен быть Verified, `EMAIL_FROM` на этом домене |
 
@@ -200,21 +199,6 @@ bun install                    # обновит bun.lock
 cd server && npm install       # создаст server/package-lock.json
 ```
 
-## Переход со старой версии (своя база приложения)
-
-Раньше у приложения была своя база с другими таблицами. Новая версия использует общую базу SEE
-и хранит её в другом томе Docker (`see_shared_db`), поэтому старые данные не подхватываются.
-В старой базе были только тестовые аккаунты, так что переносить нечего:
-
-```bash
-cd ~/See-Hackathon/landing          # или /opt/see/landing
-docker compose down
-docker volume ls | grep pgdata      # старый том, например landing_pgdata
-docker volume rm landing_pgdata     # удалить старую базу
-nano .env                           # добавить ENCRYPTION_KEYS, SEE_OWNER_PASSWORD, SEE_APP_PASSWORD, COMPOSE_PROFILES=db
-docker compose up -d --build
-```
-
 ## Без Docker
 
 Если Docker не подходит, всё можно запустить через systemd. Репозиторий лежит в `/opt/see`,
@@ -222,16 +206,14 @@ docker compose up -d --build
 
 ```bash
 sudo apt install -y postgresql
-sudo -u postgres psql -f /opt/see/server/roles.sql
-sudo -u postgres psql -c '\password see_owner' -c '\password see_app'
-DATABASE_URL=postgres://see_owner:пароль@localhost/see /opt/see/scripts/migrate.sh
+sudo -u postgres psql -c "CREATE ROLE see LOGIN PASSWORD 'пароль'" -c "CREATE DATABASE see OWNER see"
 
 curl -fsSL https://deb.nodesource.com/setup_22.x | sudo -E bash - && sudo apt install -y nodejs
 curl -fsSL https://bun.sh/install | bash
 sudo useradd -r -s /usr/sbin/nologin see
 
 cd /opt/see/landing/server && npm install --omit=dev
-cp .env.example .env && nano .env       # DATABASE_URL (роль see_app), APP_URL, ENCRYPTION_KEYS, данные Google
+cp .env.example .env && nano .env       # DB_PASSWORD, APP_URL, данные Google, ключи матчинга
 cd /opt/see/landing && bun install && NITRO_PRESET=node-server bun run build
 
 sudo chown -R see:see /opt/see && sudo chmod 600 /opt/see/landing/server/.env

@@ -1,20 +1,19 @@
 import { Hono, type Context } from "hono";
 import { bodyLimit } from "hono/body-limit";
 import { deleteCookie, getCookie, setCookie } from "hono/cookie";
-import { createHash, randomBytes, randomUUID } from "node:crypto";
+import { createHash, randomBytes } from "node:crypto";
 import type pg from "pg";
 import {
   cleanText,
+  isEmailToken,
   isFeedScope,
   isMode,
   LIMITS,
+  normalizeEmail,
   normalizeIntentions,
   PAGE,
   parseComment,
   parseCredentials,
-  isEmailToken,
-  normalizeEmail,
-  parseNewPassword,
   parseCursor,
   parseLimit,
   parseMatchRequest,
@@ -22,22 +21,24 @@ import {
   parseMessage,
   parseNewGame,
   parseNewMeetup,
+  parseNewPassword,
   parseNewPost,
   parseProfilePatch,
   parseRegistration,
   parseVoteChoice,
-  internationalOptIn,
-  cleanText,
   type Result,
 } from "../../shared/validation.ts";
 import { createChatClient, createMatchingClient } from "./clients.ts";
 import type { ChatServiceConfig, RemoteServiceConfig } from "./config.ts";
-import { createDb } from "./db.ts";
+import { createDb, type EmailTokenPurpose } from "./db.ts";
+import { logMailer, resetPasswordMessage, verifyEmailMessage, type Mailer } from "./email.ts";
 import { createInternalRoutes } from "./internal.ts";
+import { AttemptLimiter } from "./limiter.ts";
+import { hashPassword, verifyPassword } from "./passwords.ts";
 
 export type AppConfig = {
   pool: pg.Pool;
-  /** Public URL of the site, e.g. https://app.getseeapp.com */
+  /** Public URL of the site, e.g. https://see.example.com */
   appUrl: string;
   /** Additional browser origins (e.g. Vercel / Lovable) permitted to call this API. */
   allowedOrigins?: string[];
@@ -59,11 +60,6 @@ type C = Context<{ Variables: Vars }>;
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const SESSION_COOKIE = "see_session";
 const STATE_COOKIE = "see_oauth_state";
-/** SQL condition: an accepted, active, not deleted membership row (optionally with a table alias). */
-const activeMember = (a = "") => {
-  const p = a ? `${a}.` : "";
-  return `${p}consent_status = 'accepted' AND ${p}member_status = 'active' AND NOT ${p}is_deleted`;
-};
 
 /** Only a hash of each session token is stored, so a copy of the database can't be used to sign in. */
 export const hashToken = (token: string) => createHash("sha256").update(token).digest("hex");
@@ -75,13 +71,7 @@ export function createApp(cfg: AppConfig) {
   const secure = appUrl.startsWith("https://");
   const sessionDays = cfg.sessionDays ?? 30;
   const http = cfg.fetch ?? fetch;
-
-  const db = createDb(cfg.pool);
-  const matching = createMatchingClient(cfg.matching ?? { url: null, apiKey: null, timeoutMs: 5_000 }, http);
-  const chat = createChatClient(
-    cfg.chat ?? { url: null, wsUrl: null, apiKey: null, timeoutMs: 5_000, proxyMessages: false },
-    http,
-  );
+  const mailer = cfg.mailer ?? logMailer;
 
   // Failed sign-ins: 10 per email and 30 per IP in 15 minutes. Sign-ups: 10 per IP per hour.
   const loginByEmail = new AttemptLimiter(10, 15 * 60_000);
@@ -91,6 +81,13 @@ export function createApp(cfg: AppConfig) {
   const resetByEmail = new AttemptLimiter(3, 60 * 60_000);
   const resetByIp = new AttemptLimiter(10, 60 * 60_000);
   const verifyResendByUser = new AttemptLimiter(3, 60 * 60_000);
+
+  const db = createDb(cfg.pool);
+  const matching = createMatchingClient(cfg.matching ?? { url: null, apiKey: null, timeoutMs: 5_000 }, http);
+  const chat = createChatClient(
+    cfg.chat ?? { url: null, wsUrl: null, apiKey: null, timeoutMs: 5_000, proxyMessages: false },
+    http,
+  );
 
   const app = new Hono<{ Variables: Vars }>().basePath("/api");
 
@@ -103,7 +100,9 @@ export function createApp(cfg: AppConfig) {
 
   app.onError((error, c) => {
     const code = (error as { code?: string }).code;
-    if (code === "23514" && /16 years/.test(error.message)) return c.json({ error: `You need to be at least ${LIMITS.ageMin} to join SEE` }, 400);
+    if (code === "23514" && /16 years/.test(error.message)) {
+      return c.json({ error: `You need to be at least ${LIMITS.ageMin} to join SEE` }, 400);
+    }
     if (code === "23514") return c.json({ error: "Some of the data isn't allowed" }, 400);
     console.error(error);
     return c.json({ error: "Something went wrong" }, 500);
@@ -182,6 +181,118 @@ export function createApp(cfg: AppConfig) {
     }),
   );
 
+  // ---------- Sessions ----------
+  async function startSession(c: C, userId: string) {
+    const token = randomBytes(32).toString("hex");
+    await db.createSession(hashToken(token), userId, sessionDays);
+    setCookie(c, SESSION_COOKIE, token, { httpOnly: true, secure, sameSite: "Lax", path: "/", maxAge: 60 * 60 * 24 * sessionDays });
+  }
+
+  // ---------- Email links ----------
+  const LINK_MINUTES: Record<EmailTokenPurpose, number> = { verify_email: 24 * 60, reset_password: 60 };
+
+  async function issueLink(userId: string, email: string, purpose: EmailTokenPurpose) {
+    const token = randomBytes(32).toString("hex");
+    await db.issueEmailToken({ tokenHash: hashToken(token), userId, email, purpose, minutes: LINK_MINUTES[purpose] });
+    return token;
+  }
+
+  const useLink = (token: unknown, purpose: EmailTokenPurpose) =>
+    isEmailToken(token) ? db.useEmailToken(hashToken(token), purpose) : Promise.resolve(null);
+
+  async function sendVerification(userId: string, email: string) {
+    const token = await issueLink(userId, email, "verify_email");
+    await mailer(verifyEmailMessage(email, `${appUrl}/verify-email?token=${token}`));
+  }
+
+  // ---------- Email and password ----------
+  app.post("/auth/register", async (c) => {
+    const ip = ipOf(c);
+    if (signupByIp.blocked(ip)) return c.json({ error: "Too many sign-ups from here. Try again in an hour." }, 429);
+    const parsed = parseRegistration(await body(c));
+    if (!parsed.ok) return bad(c, parsed);
+    const { email, password, display_name } = parsed.value;
+
+    const existing = await db.findUserByEmail(email);
+    if (existing) {
+      return c.json(
+        {
+          error: existing.google_sub
+            ? "This email signs in with Google. Use Continue with Google."
+            : "An account with this email already exists. Sign in instead.",
+        },
+        409,
+      );
+    }
+    signupByIp.fail(ip);
+    const userId = await db.createPasswordUser(email, await hashPassword(password), display_name);
+    if (!userId) return c.json({ error: "An account with this email already exists. Sign in instead." }, 409);
+    await startSession(c, userId);
+    // A failed email doesn't block sign-up: the app offers to send the link again.
+    await sendVerification(userId, email).catch((e) => console.error("Confirmation email failed", e));
+    return c.json({ onboarded: false });
+  });
+
+  app.post("/auth/login", async (c) => {
+    const parsed = parseCredentials(await body(c));
+    if (!parsed.ok) return bad(c, parsed);
+    const { email, password } = parsed.value;
+    const ip = ipOf(c);
+    if (loginByEmail.blocked(email) || loginByIp.blocked(ip)) {
+      return c.json({ error: "Too many attempts. Try again in 15 minutes." }, 429);
+    }
+    const user = await db.findUserByEmail(email);
+    // verifyPassword takes the same time whether or not the account exists.
+    if (!(await verifyPassword(password, user?.password_hash ?? null)) || !user) {
+      loginByEmail.fail(email);
+      loginByIp.fail(ip);
+      return c.json({ error: "Wrong email or password" }, 401);
+    }
+    loginByEmail.reset(email);
+    await startSession(c, user.id);
+    return c.json({ onboarded: user.onboarded });
+  });
+
+  app.post("/auth/verify-email", async (c) => {
+    const { token } = (await body(c)) as { token?: unknown };
+    const userId = await useLink(token, "verify_email");
+    if (!userId) return c.json({ error: "This link is invalid or has expired. Sign in and send a new one." }, 400);
+    await db.markEmailVerified(userId);
+    return c.json({ ok: true });
+  });
+
+  /** Always answers the same, so it can't be used to find out which emails have accounts. */
+  app.post("/auth/forgot-password", async (c) => {
+    const email = normalizeEmail(((await body(c)) as { email?: unknown }).email);
+    if (!email) return c.json({ error: "Enter a valid email" }, 400);
+    const ip = ipOf(c);
+    if (resetByEmail.blocked(email) || resetByIp.blocked(ip)) return c.json({ ok: true });
+    resetByEmail.fail(email);
+    resetByIp.fail(ip);
+    const user = await db.findUserByEmail(email);
+    if (user) {
+      const token = await issueLink(user.id, user.email, "reset_password");
+      await mailer(resetPasswordMessage(user.email, `${appUrl}/reset-password?token=${token}`)).catch((e) =>
+        console.error("Reset email failed", e),
+      );
+    }
+    return c.json({ ok: true });
+  });
+
+  /** Sets a new password from an email link. Every other session of the account ends. */
+  app.post("/auth/reset-password", async (c) => {
+    const input = (await body(c)) as { token?: unknown; password?: unknown };
+    const password = parseNewPassword(input.password);
+    if (!password.ok) return bad(c, password);
+    const userId = await useLink(input.token, "reset_password");
+    if (!userId) return c.json({ error: "This link is invalid or has expired. Ask for a new one." }, 400);
+    await db.resetPassword(userId, await hashPassword(password.value));
+    const me = await db.getUserById(userId);
+    if (me?.email) loginByEmail.reset(me.email.toLowerCase());
+    await startSession(c, userId);
+    return c.json({ onboarded: me?.onboarded ?? false });
+  });
+
   // ---------- Google OAuth ----------
   app.get("/auth/google", (c) => {
     if (!cfg.google) return c.json({ error: "Google sign-in is not configured" }, 503);
@@ -225,8 +336,9 @@ export function createApp(cfg: AppConfig) {
         signal: AbortSignal.timeout(10_000),
       });
       if (!infoRes.ok) return fail();
-      const info = (await infoRes.json()) as { sub?: string; email?: string; name?: string; picture?: string };
-      if (!info.sub) return fail();
+      const info = (await infoRes.json()) as { sub?: string; email?: string; email_verified?: boolean; name?: string; picture?: string };
+      // Accounts are matched by email, so only an address Google has confirmed is accepted.
+      if (!info.sub || !info.email || info.email_verified !== true) return fail();
 
       const user = await db.upsertGoogleUser({
         googleSub: info.sub,
@@ -234,60 +346,14 @@ export function createApp(cfg: AppConfig) {
         name: info.name,
         picture: info.picture,
       });
-      const token = randomBytes(32).toString("hex");
-      await db.createSession(hashToken(token), user.id, sessionDays);
-      setCookie(c, SESSION_COOKIE, token, {
-        httpOnly: true,
-        secure,
-        sameSite: "Lax",
-        path: "/",
-        maxAge: 60 * 60 * 24 * sessionDays,
-      });
+      if (!user) return fail();
+      await startSession(c, user.id);
       return c.redirect(`${appUrl}${user.onboarded ? "/app" : "/onboarding"}`);
     } catch (error) {
       console.error("Google sign-in failed", error);
       return fail();
     }
   });
-
-  /**
-   * Finds or creates the account for a Google sign-in. Google has proved who owns the email.
-   * If the email was registered with a password but never confirmed, whoever registered it may not
-   * own it: the account is linked to Google, the password is removed and its sessions end.
-   * A confirmed account just gets Google added and keeps its password.
-   */
-  async function googleAccount(sub: string, email: string, name: string, picture: string | null): Promise<string | null> {
-    const bySub = await q<{ id: string }>(
-      `UPDATE users SET avatar_url = $2, updated_at = now() WHERE google_sub = $1 AND NOT is_deleted AND is_active RETURNING id`,
-      [sub, picture],
-    );
-    if (bySub.rows[0]) return bySub.rows[0].id;
-
-    const byEmail = await q<{ id: string; is_demo: boolean; google_sub: string | null; had_password: boolean; verified: boolean }>(
-      `SELECT id, is_demo, google_sub, password_hash IS NOT NULL AS had_password, email_verified_at IS NOT NULL AS verified
-       FROM users WHERE lower(email) = $1 AND NOT is_deleted`,
-      [email],
-    );
-    const existing = byEmail.rows[0];
-    if (existing) {
-      if (existing.is_demo || existing.google_sub) return null;
-      const dropPassword = existing.had_password && !existing.verified;
-      await q(
-        `UPDATE users SET google_sub = $2, avatar_url = COALESCE(avatar_url, $3), email_verified_at = COALESCE(email_verified_at, now()),
-           password_hash = CASE WHEN $4 THEN NULL ELSE password_hash END, updated_at = now()
-         WHERE id = $1`,
-        [existing.id, sub, picture, dropPassword],
-      );
-      if (dropPassword) await q(`UPDATE sessions SET revoked_at = now() WHERE user_id = $1 AND revoked_at IS NULL`, [existing.id]);
-      return existing.id;
-    }
-    const created = await q<{ id: string }>(
-      `INSERT INTO users (email, google_sub, display_name, avatar_url, email_verified_at) VALUES ($1, $2, $3, $4, now())
-       ON CONFLICT DO NOTHING RETURNING id`,
-      [email, sub, name, picture],
-    );
-    return created.rows[0]?.id ?? null;
-  }
 
   app.post("/auth/logout", async (c) => {
     const token = getCookie(c, SESSION_COOKIE);
@@ -308,9 +374,9 @@ export function createApp(cfg: AppConfig) {
   });
 
   /**
-   * Assigns Spaces after onboarding or profile updates:
-   * calls the external Matching Engine VPS when configured, and falls back to local demo Space
-   * assignment if no external engine is configured or no match is returned yet.
+   * After onboarding or a profile update, asks the Matching Engine VPS for Spaces.
+   * Until it answers with a match, the user has no Spaces; the engine can also add them later
+   * through /api/internal.
    */
   async function assignSpacesForUser(userId: string) {
     if (matching.isConfigured) {
@@ -333,39 +399,35 @@ export function createApp(cfg: AppConfig) {
               .syncSpace({ id: created.space.id, name: created.space.name, mode: created.space.mode }, created.addedMemberIds)
               .catch(() => {});
           }
-          return;
         }
-        // If the external engine already matched existing Spaces in the shared DB, keep them;
-        // otherwise fall back to demo Spaces so newly onboarded users aren't stranded.
-        const current = await db.listUserSpaces(userId);
-        if (current.length > 0) return;
       }
     }
-    await db.assignDemoSpaces(userId);
   }
 
   // ---------- Profile ----------
   app.get("/me", async (c) => {
-    const me = await db.getUserById(uid(c));
-    return me ? c.json(me) : c.json({ error: "unauthorized" }, 401);
+    const [me, account] = await Promise.all([db.getUserById(uid(c)), db.getAccountInfo(uid(c))]);
+    return me && account ? c.json({ ...me, ...account }) : c.json({ error: "unauthorized" }, 401);
   });
 
   app.post("/me/verify-email/resend", async (c) => {
     const me = uid(c);
-    if (verifyResendByUser.blocked(me)) return c.json({ error: "We've sent a few links already. Check your inbox, or try again in an hour." }, 429);
-    const { rows } = await q<{ email: string; verified: boolean }>(
-      `SELECT email, email_verified_at IS NOT NULL AS verified FROM users WHERE id = $1`,
-      [me],
-    );
-    if (!rows[0] || rows[0].verified) return c.json({ ok: true });
+    if (verifyResendByUser.blocked(me)) {
+      return c.json({ error: "We've sent a few links already. Check your inbox, or try again in an hour." }, 429);
+    }
+    const [user, account] = await Promise.all([db.getUserById(me), db.getAccountInfo(me)]);
+    if (!user?.email || !account || account.email_verified) return c.json({ ok: true });
     verifyResendByUser.fail(me);
-    await sendVerification(me, rows[0].email);
+    await sendVerification(me, user.email);
     return c.json({ ok: true });
   });
 
   app.patch("/me", async (c) => {
     const parsed = parseProfilePatch(await body(c));
     if (!parsed.ok) return bad(c, parsed);
+    if (parsed.value.onboarded && !parsed.value.birth_date && !(await db.getAccountInfo(uid(c)))?.birth_date) {
+      return c.json({ error: "Enter your date of birth" }, 400);
+    }
     const { onboarded } = await db.updateUserProfile(uid(c), parsed.value);
     if (onboarded) await assignSpacesForUser(uid(c));
     return c.json({ ok: true });
@@ -432,8 +494,6 @@ export function createApp(cfg: AppConfig) {
   });
 
   // ---------- Spaces ----------
-  const spaceColumns = `g.id, COALESCE(g.name, 'Your Space') AS name, g.goal_type AS mode, g.description, g.is_demo`;
-
   app.get("/spaces", async (c) => {
     return c.json(await db.listUserSpaces(uid(c)));
   });
@@ -445,7 +505,7 @@ export function createApp(cfg: AppConfig) {
     return data ? c.json(data) : notFound(c);
   });
 
-  /** Leave a Space on your own. The row stays with member_status = 'left', so you're not added back. */
+  /** Leave a Space on your own. You are not put back automatically. */
   app.post("/spaces/:id/leave", async (c) => {
     const id = c.req.param("id");
     const left = await db.removeMemberFromSpace(id, uid(c));
@@ -466,6 +526,7 @@ export function createApp(cfg: AppConfig) {
   // ---------- Messenger ----------
   app.get("/spaces/:id/messages", async (c) => {
     const id = c.req.param("id");
+    const me = uid(c);
     const beforeRaw = c.req.query("before");
     const afterRaw = c.req.query("after");
     const before = beforeRaw ? parseCursor(beforeRaw) : null;

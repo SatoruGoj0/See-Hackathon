@@ -7,10 +7,10 @@
 - Leaving a Space and clearing its chat for yourself
 - Profile with interests, city and the choice to meet people from other countries
 - Test account that works without signing in
-- Self-hosted API on the shared SEE database, with tests
+- Self-hosted API with tests
+- Matching engine and chat server connected through `/api/internal`; meetups in Spaces
 - Sign-in with email and password or Google, minimum age 16
 - Email confirmation and password reset through Resend
-- Encrypted chat messages and intros, per-role database rights
 
 ## Next
 - Out network recommendations based on interests and location

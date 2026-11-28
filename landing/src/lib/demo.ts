@@ -141,8 +141,8 @@ const withCursor = (r: Row): Row => ({ ...r, cursor: makeCursor(r["created_at"],
 
 function authorsFor(userIds: (string | null)[], db: DB) {
   const ids = new Set(userIds.filter(Boolean));
-  const out: Row[] = PERSONAS.filter((x) => ids.has(x.id)).map((x) => ({ ...x, avatar_url: null, is_demo: true }));
-  if (ids.has(ME)) out.push({ id: ME, name: db.me["display_name"], initials: null, avatar_url: null, hue: 30, is_demo: false });
+  const out: Row[] = PERSONAS.filter((x) => ids.has(x.id)).map((x) => ({ ...x, avatar_url: null, is_persona: true }));
+  if (ids.has(ME)) out.push({ id: ME, name: db.me["display_name"], initials: null, avatar_url: null, hue: 30, is_persona: false });
   return out;
 }
 

@@ -2,9 +2,11 @@
 
 ## How the app fits together
 - `src/` is the web app, `server/` is the API (Hono), `shared/` holds rules both use.
-- The database is the shared SEE database. Its schema is in the repository root, `../migrations/`,
-  applied by `../scripts/migrate.sh`. The API connects as the `see_app` role: it can't change the
-  schema or DELETE anything (rows are soft-deleted with `is_deleted`).
+- The API has its own Postgres database. Its schema is in `server/migrations/`, applied by the API
+  on start (`server/src/migrate.ts`). All SQL is in `server/src/db.ts`.
+- The matching engine and the chat server are separate services. The API calls them through
+  `server/src/clients.ts`; they call the API at `/api/internal/*` (`server/src/internal.ts`) with
+  `INTERNAL_API_KEY`. Settings are read in `server/src/config.ts`.
 - In production nginx sends `/api/` to the API and everything else to the web app.
   In development `src/routes/api/$.ts` forwards `/api/*` to the API.
 - Screens load and save data only through `api()` in `src/lib/api.ts`. For the test account it
@@ -12,20 +14,19 @@
 
 ## Server
 - Routes: `server/src/app.ts` (`createApp`). Startup: `server/src/index.ts`.
-- To change the schema, add the next numbered file to `../migrations/` and grant `see_app` what it needs
-  there. Never edit an applied migration.
+- To change the schema, add the next numbered file to `server/migrations/`. Never edit an applied migration.
 - Sign-in: email + password (`passwords.ts`, scrypt) or Google. Failed sign-ins and email sends are
   limited in `limiter.ts`.
 - Emails (`email.ts`) go through Resend: a confirmation link after sign-up and password reset links.
   Links are one-time tokens in `email_tokens` (hash only), tied to the email they were sent to.
   Without `RESEND_API_KEY` emails are printed to the log. A confirmed account keeps its password
-  when Google is added; an unconfirmed one loses it (see `googleAccount`).
+  when Google is added; an unconfirmed one loses it (see `upsertGoogleUser` in `db.ts`).
 - Minimum age is 16: `parseBirthDate` in `shared/validation.ts` and a trigger in the database.
-- Chat messages and intros are encrypted (`crypto.ts`, AES-256-GCM, key ring from `ENCRYPTION_KEYS`).
-  The associated data ties each ciphertext to its row; the format is documented in the root README.
-- Who may read or change what (feeds, Spaces, games) is checked in `server/src/app.ts`.
-- The matching service (separate, role `see_matching`) creates Spaces and adds members. The API
-  only reads them; on the first open of a new Space it posts the member's intro (`postPendingIntros`).
+  The trigger also keeps `users.age` in step with `birth_date` for the matching engine.
+- Who may read or change what (feeds, Spaces, games, meetups) is checked in `server/src/app.ts`.
+- Spaces come from the matching engine: after onboarding the API asks it for a match, and the engine
+  can create Spaces or add members later through `/api/internal`. A member's intro is posted when
+  they're added. There are no demo Spaces.
 
 ## Rules for user input
 - Length limits and request checks are in `shared/validation.ts`, used by the server, the test
@@ -38,9 +39,9 @@
 - Cursors are created on the server; the app sends them back unchanged.
 
 ## Spaces
-- A Space is a `match_groups` row with a `chat_rooms` row; members are `group_members` rows.
-- A member can leave a Space (`member_status = 'left'`); matching decides whether to match them again.
-- A member can clear the chat for themselves (`group_members.cleared_at`); others still see it.
+- A Space is a `spaces` row; members are `space_members` rows.
+- A member can leave a Space; `space_exits` remembers it and nothing adds them back to that Space.
+- A member can clear the chat for themselves (`space_members.cleared_at`); others still see it.
 - Dropping an intention in the profile doesn't remove anyone from a Space.
 
 ## Test account
@@ -56,4 +57,4 @@
 
 ## Tests
 - `bun run test` for the web app, `cd server && npm test` for the API and shared rules
-  (API tests need `TEST_DATABASE_URL` with a superuser: they create roles and a temporary schema).
+  (API tests need `TEST_DATABASE_URL`; they create a temporary schema and drop it afterwards).

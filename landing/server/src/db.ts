@@ -60,6 +60,8 @@ export type CreateSpaceInput = {
 
 export type Queryable = Pick<pg.Pool, "query">;
 
+export type EmailTokenPurpose = "verify_email" | "reset_password";
+
 /**
  * Main database access layer for SEE.
  * Encapsulates all PostgreSQL reads, writes, and multi-table transactions used by the API,
@@ -101,25 +103,136 @@ export function createDb(pool: pg.Pool) {
   }
 
   // ---------- Auth & Sessions ----------
+  /**
+   * Finds or creates the account for a Google sign-in. Google has confirmed who owns the email.
+   * If the email was registered with a password but never confirmed, whoever registered it may not
+   * own it: the account is linked to Google, the password is removed and its sessions end.
+   * A confirmed account just gets Google added and keeps its password.
+   * Returns null when the email belongs to an account already linked to another Google account.
+   */
   async function upsertGoogleUser(input: {
     googleSub: string;
-    email?: string | null;
+    email: string;
     name?: string | null;
     picture?: string | null;
-  }) {
-    const displayName =
-      cleanText(input.name, LIMITS.displayName) || input.email?.split("@")[0] || "SEE member";
-    const { rows } = await q<{ id: string; onboarded: boolean }>(
-      `INSERT INTO users (google_sub, email, display_name, avatar_url, last_active_at)
-       VALUES ($1, $2, $3, $4, now())
-       ON CONFLICT (google_sub) DO UPDATE
-         SET email = EXCLUDED.email,
-             avatar_url = EXCLUDED.avatar_url,
-             last_active_at = now()
-       RETURNING id, onboarded`,
-      [input.googleSub, input.email ?? null, displayName, input.picture ?? null],
+  }): Promise<{ id: string; onboarded: boolean } | null> {
+    const email = input.email.trim().toLowerCase();
+    const displayName = cleanText(input.name, LIMITS.displayName) || email.split("@")[0] || "SEE member";
+    return withTx(async (client) => {
+      const bySub = await q<{ id: string; onboarded: boolean }>(
+        `UPDATE users SET avatar_url = COALESCE($2, avatar_url), last_active_at = now() WHERE google_sub = $1 RETURNING id, onboarded`,
+        [input.googleSub, input.picture ?? null],
+        client,
+      );
+      if (bySub.rows[0]) return bySub.rows[0];
+
+      const byEmail = await q<{ id: string; google_sub: string | null; had_password: boolean; verified: boolean }>(
+        `SELECT id, google_sub, password_hash IS NOT NULL AS had_password, email_verified_at IS NOT NULL AS verified
+         FROM users WHERE lower(email) = $1 FOR UPDATE`,
+        [email],
+        client,
+      );
+      const existing = byEmail.rows[0];
+      if (existing) {
+        if (existing.google_sub) return null;
+        const dropPassword = existing.had_password && !existing.verified;
+        const { rows } = await q<{ id: string; onboarded: boolean }>(
+          `UPDATE users SET google_sub = $2, avatar_url = COALESCE(avatar_url, $3),
+             email_verified_at = COALESCE(email_verified_at, now()),
+             password_hash = CASE WHEN $4 THEN NULL ELSE password_hash END, last_active_at = now()
+           WHERE id = $1 RETURNING id, onboarded`,
+          [existing.id, input.googleSub, input.picture ?? null, dropPassword],
+          client,
+        );
+        if (dropPassword) await q(`DELETE FROM sessions WHERE user_id = $1`, [existing.id], client);
+        return rows[0]!;
+      }
+
+      const { rows } = await q<{ id: string; onboarded: boolean }>(
+        `INSERT INTO users (google_sub, email, display_name, avatar_url, email_verified_at, last_active_at)
+         VALUES ($1, $2, $3, $4, now(), now())
+         RETURNING id, onboarded`,
+        [input.googleSub, email, displayName, input.picture ?? null],
+        client,
+      );
+      return rows[0]!;
+    });
+  }
+
+  /** A new account with email and password. Returns null if the email is taken. */
+  async function createPasswordUser(email: string, passwordHash: string, displayName: string): Promise<string | null> {
+    const { rows } = await q<{ id: string }>(
+      `INSERT INTO users (email, password_hash, display_name, last_active_at) VALUES ($1, $2, $3, now())
+       ON CONFLICT DO NOTHING RETURNING id`,
+      [email, passwordHash, displayName],
     );
-    return rows[0]!;
+    return rows[0]?.id ?? null;
+  }
+
+  async function findUserByEmail(email: string) {
+    const { rows } = await q<{ id: string; email: string; password_hash: string | null; google_sub: string | null; onboarded: boolean }>(
+      `SELECT id, email, password_hash, google_sub, onboarded FROM users WHERE lower(email) = $1`,
+      [email],
+    );
+    return rows[0] ?? null;
+  }
+
+  /** Sign-in details for the profile screen; never sent to other services. */
+  async function getAccountInfo(userId: string) {
+    const { rows } = await q<{ birth_date: string | null; has_password: boolean; has_google: boolean; email_verified: boolean }>(
+      `SELECT to_char(birth_date, 'YYYY-MM-DD') AS birth_date, password_hash IS NOT NULL AS has_password,
+              google_sub IS NOT NULL AS has_google, email_verified_at IS NOT NULL AS email_verified
+       FROM users WHERE id = $1`,
+      [userId],
+    );
+    return rows[0] ?? null;
+  }
+
+  async function markEmailVerified(userId: string) {
+    await q(`UPDATE users SET email_verified_at = COALESCE(email_verified_at, now()) WHERE id = $1`, [userId]);
+  }
+
+  /** New password from a reset link: the inbox is proven, so the email counts as confirmed. Every session ends. */
+  async function resetPassword(userId: string, passwordHash: string) {
+    await withTx(async (client) => {
+      await q(
+        `UPDATE users SET password_hash = $2, email_verified_at = COALESCE(email_verified_at, now()) WHERE id = $1`,
+        [userId, passwordHash],
+        client,
+      );
+      await q(`DELETE FROM sessions WHERE user_id = $1`, [userId], client);
+    });
+  }
+
+  // ---------- Email links ----------
+  /** Stores a one-time link token (its hash). Older unused links of the same kind stop working. */
+  async function issueEmailToken(input: { tokenHash: string; userId: string; email: string; purpose: EmailTokenPurpose; minutes: number }) {
+    await withTx(async (client) => {
+      await q(
+        `UPDATE email_tokens SET used_at = now() WHERE user_id = $1 AND purpose = $2 AND used_at IS NULL`,
+        [input.userId, input.purpose],
+        client,
+      );
+      await q(
+        `INSERT INTO email_tokens (token_hash, user_id, purpose, email, expires_at)
+         VALUES ($1, $2, $3, $4, now() + make_interval(mins => $5))`,
+        [input.tokenHash, input.userId, input.purpose, input.email, input.minutes],
+        client,
+      );
+    });
+  }
+
+  /** Marks a link as used and returns its user, or null if it's unknown, used, expired or the email changed. */
+  async function useEmailToken(tokenHash: string, purpose: EmailTokenPurpose): Promise<string | null> {
+    const { rows } = await q<{ user_id: string }>(
+      `UPDATE email_tokens t SET used_at = now()
+       FROM users u
+       WHERE t.token_hash = $1 AND t.purpose = $2 AND t.used_at IS NULL AND t.expires_at > now()
+         AND u.id = t.user_id AND lower(u.email) = lower(t.email)
+       RETURNING t.user_id`,
+      [tokenHash, purpose],
+    );
+    return rows[0]?.user_id ?? null;
   }
 
   async function createSession(tokenHash: string, userId: string, sessionDays: number) {
@@ -449,39 +562,6 @@ export function createDb(pool: pg.Pool) {
     return (res.rowCount ?? 0) > 0;
   }
 
-  /**
-   * Fallback assignment into demo Spaces matching the user's intentions (skipping exited Spaces).
-   * Used when no external Matching Engine VPS is configured or reachable yet.
-   */
-  async function assignDemoSpaces(userId: string): Promise<string[]> {
-    return withTx(async (client) => {
-      const { rows: joined } = await q<{ space_id: string }>(
-        `WITH ins AS (
-           INSERT INTO space_members (space_id, user_id)
-           SELECT s.id, u.id FROM spaces s JOIN users u ON u.id = $1
-           WHERE s.is_demo AND s.mode = ANY(u.intentions)
-             AND NOT EXISTS (SELECT 1 FROM space_exits e WHERE e.space_id = s.id AND e.user_id = u.id)
-           ON CONFLICT DO NOTHING RETURNING space_id)
-         SELECT space_id FROM ins`,
-        [userId],
-        client,
-      );
-      if (!joined.length) return [];
-      const { rows } = await q<{ bio: string | null }>(`SELECT bio FROM users WHERE id = $1`, [userId], client);
-      const intro = rows[0]?.bio?.trim();
-      if (intro) {
-        for (const j of joined) {
-          await q(
-            `INSERT INTO messages (space_id, user_id, kind, body) VALUES ($1, $2, 'intro', $3)`,
-            [j.space_id, userId, intro.slice(0, LIMITS.message)],
-            client,
-          );
-        }
-      }
-      return joined.map((j) => j.space_id);
-    });
-  }
-
   async function upsertMatchRequest(
     userId: string,
     mode: Mode,
@@ -545,7 +625,8 @@ export function createDb(pool: pg.Pool) {
        net_users AS (SELECT user_id FROM space_members WHERE space_id IN (SELECT space_id FROM my_spaces) UNION SELECT $1::uuid),
        net_personas AS (SELECT DISTINCT unnest(persona_ids) AS pid FROM spaces WHERE id IN (SELECT space_id FROM my_spaces))
        SELECT p.id, p.mode, p.user_id, p.persona_id, p.tag, p.body, p.created_at, ${cursorSql("p")} AS cursor,
-         COALESCE((SELECT json_agg(l.user_id) FROM post_likes l WHERE l.post_id = p.id), '[]') AS likes,
+         (SELECT count(*)::int FROM post_likes l WHERE l.post_id = p.id) AS like_count,
+         EXISTS (SELECT 1 FROM post_likes l WHERE l.post_id = p.id AND l.user_id = $1) AS liked,
          COALESCE((SELECT json_agg(json_build_object('id', cm.id, 'user_id', cm.user_id, 'persona_id', cm.persona_id, 'body', cm.body, 'created_at', cm.created_at) ORDER BY cm.created_at)
                    FROM comments cm WHERE cm.post_id = p.id), '[]') AS comments
        FROM posts p, me
@@ -762,6 +843,13 @@ export function createDb(pool: pg.Pool) {
     withTx,
     ping,
     upsertGoogleUser,
+    createPasswordUser,
+    findUserByEmail,
+    getAccountInfo,
+    markEmailVerified,
+    resetPassword,
+    issueEmailToken,
+    useEmailToken,
     createSession,
     getSessionUserId,
     deleteSession,
@@ -777,7 +865,6 @@ export function createDb(pool: pg.Pool) {
     addMemberToSpace,
     removeMemberFromSpace,
     clearSpaceChatForUser,
-    assignDemoSpaces,
     upsertMatchRequest,
     listPendingMatchRequests,
     canSeePost,

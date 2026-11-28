@@ -1,16 +1,14 @@
 # SEE API
 
-Sign-in (email + password or Google), profiles, feeds, Spaces, chat and games. Node, on the shared SEE database.
+Sign-in with email and password or Google, profiles, feeds, Spaces, chat and games. Node + Postgres.
 
 ## Run it locally
 
-The easiest way is Docker from the `landing/` folder: with `COMPOSE_PROFILES=db` in `.env`,
-`docker compose up -d --build` starts the database, applies `../migrations` and runs the API.
-
-To run the API on its own:
-1. A database with the shared schema: roles from `../../server/roles.sql`, then `../../scripts/migrate.sh`.
-2. `cp .env.example .env` and fill it in (`DATABASE_URL` as `see_app`, `ENCRYPTION_KEYS`).
-3. Optional: a Google OAuth client with `${APP_URL}/api/auth/google/callback` as a redirect URI.
+1. Start a Postgres, for example:
+   `docker run -d --name see-pg -e POSTGRES_USER=see -e POSTGRES_PASSWORD=see -e POSTGRES_DB=see -p 5432:5432 postgres:17-alpine`
+2. `cp .env.example .env` and fill it in.
+3. In Google Cloud Console create an OAuth client (Web application) and add
+   `${APP_URL}/api/auth/google/callback` as a redirect URI.
 4. `npm install`, then `npm run dev`. The API listens on port 8787.
 
 To run the web app against it, start `bun run dev` in the project root: it forwards `/api` here.
@@ -26,22 +24,26 @@ To run the web app against it, start `bun run dev` in the project root: it forwa
 | `src/app.ts` | Public API routes, auth, CORS/CSRF, and access checks |
 | `src/index.ts` | Reads settings, connects to Postgres, starts the server |
 | `src/migrate.ts` | Applies new files from `migrations/` on start |
+| `src/passwords.ts` | Password hashing (scrypt) |
+| `src/limiter.ts` | Limits on failed sign-ins and email sends |
+| `src/email.ts` | Emails through Resend: confirmation and password reset |
 | `test/api.test.ts` | API, DB, and multi-server integration tests |
+| `test/security.test.ts` | Password and email tests (no database) |
 
 ## Database changes
 
-The schema belongs to the shared SEE database: add the next numbered file to `../../migrations/`
-and grant `see_app` the rights it needs in the same file. The API can't change the schema itself.
+Files in `migrations/` run in order, each once. To change the schema, add the next numbered
+file, for example `0003_add_reports.sql`, and never edit a file that has already run.
+Set `MIGRATE_ON_START=false` to skip this step. For a hosted Postgres that needs SSL, add
+`?sslmode=require` to `DATABASE_URL`.
 
 ## Tests
 
-`npm test` runs the shared rule tests, the encryption and password tests, and the API tests.
-The API tests need a Postgres superuser: they create the roles, a temporary schema with all
-migrations, and run the API as `see_app`, so missing grants fail the tests:
+`npm test` runs the API tests, the password and email tests and the shared rule tests. The API tests need a Postgres; each run
+uses its own temporary schema, so your development database is fine:
 
 ```
-docker run -d --name see-test-pg -e POSTGRES_PASSWORD=test -p 5433:5432 postgres:17-alpine
-TEST_DATABASE_URL=postgres://postgres:test@localhost:5433/postgres npm test
+TEST_DATABASE_URL=postgres://see:see@localhost:5432/see npm test
 ```
 
 ## Package versions
