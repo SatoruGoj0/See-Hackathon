@@ -1,0 +1,85 @@
+import { createFileRoute } from "@tanstack/react-router";
+import { useMutation, useQueryClient } from "@tanstack/react-query";
+import { useState } from "react";
+import { toast } from "sonner";
+import { Button } from "@/components/ui/button";
+import { Switch } from "@/components/ui/switch";
+import { InterestInput } from "@/components/see/InterestInput";
+import { PersonAvatar } from "@/components/see/PersonAvatar";
+import { api } from "@/lib/api";
+import { initialsOf, MODE_LABEL, MODES, type Mode } from "@/lib/see";
+import { LIMITS } from "../../../shared/validation";
+import { cn } from "@/lib/utils";
+
+export const Route = createFileRoute("/_authenticated/app/profile")({
+  head: () => ({ meta: [
+    { title: "Your profile | SEE" },
+    { name: "description", content: "Your SEE profile, interests and Out network connection preferences." },
+    { property: "og:title", content: "Your profile | SEE" },
+    { property: "og:description", content: "Your SEE profile, interests and Out network connection preferences." },
+    { property: "og:type", content: "website" },
+    { name: "twitter:card", content: "summary" },
+  ] }),
+  component: Profile,
+});
+
+function Profile() {
+  const { me } = Route.useRouteContext();
+  const qc = useQueryClient();
+  const [name, setName] = useState(me.display_name);
+  const [bio, setBio] = useState(me.bio ?? "");
+  const [intentions, setIntentions] = useState<Mode[]>(me.intentions);
+  const [interests, setInterests] = useState<string[]>(me.interests);
+  const [city, setCity] = useState(me.city ?? "");
+  const [international, setInternational] = useState(me.connect_internationally);
+  const save = useMutation({
+    mutationFn: () => api("/me", { method: "PATCH", body: { display_name: name, bio, intentions, interests, city, connect_internationally: international } }),
+    onSuccess: async () => { await qc.invalidateQueries(); toast.success("Profile saved"); },
+    onError: (e) => toast.error(e instanceof Error ? e.message : "Couldn't save"),
+  });
+  return (
+    <div className="max-w-xl">
+      <h1 className="text-3xl font-semibold">Your profile</h1>
+      <div className="mt-6 flex items-center gap-4">
+        <PersonAvatar size={64} author={{ id: me.id, name, initials: initialsOf(name), avatarUrl: me.avatar_url, hue: 30, isDemo: false }} />
+        <div className="min-w-0">
+          <p className="truncate font-semibold">{me.email}</p>
+          {me.is_student && me.university && (
+            <p className="mt-1 inline-flex items-center gap-1.5 text-sm text-muted-foreground">
+              {me.university}
+            </p>
+          )}
+        </div>
+      </div>
+      <label htmlFor="name" className="mt-8 block text-sm font-semibold">Display name</label>
+      <input id="name" maxLength={LIMITS.displayName} value={name} onChange={(e) => setName(e.target.value)} className="mt-2 h-14 w-full rounded-2xl border border-input bg-card px-4 outline-hidden focus:border-accent" />
+      <label htmlFor="bio" className="mt-6 block text-sm font-semibold">Introduction</label>
+      <textarea id="bio" value={bio} onChange={(e) => setBio(e.target.value.slice(0, LIMITS.bio))} rows={4} className="mt-2 w-full rounded-2xl border border-input bg-card p-4 outline-hidden focus:border-accent" />
+      <InterestInput value={interests} onChange={setInterests} className="mt-6" />
+      <section aria-labelledby="out-network-settings" className="mt-8 border-t border-border pt-6">
+        <h2 id="out-network-settings" className="text-lg font-semibold">Out network</h2>
+        <label htmlFor="city" className="mt-5 block text-sm font-semibold">Your city</label>
+        <input id="city" autoComplete="address-level2" maxLength={LIMITS.city} value={city} onChange={(e) => setCity(e.target.value)} className="mt-2 h-14 w-full rounded-2xl border border-input bg-card px-4 outline-hidden focus:border-accent" />
+        <div className="mt-5 flex items-center justify-between gap-4">
+          <label htmlFor="international-connections" className="min-w-0 cursor-pointer text-sm font-medium">
+            Connect with people from other countries
+          </label>
+          <Switch id="international-connections" checked={international} onCheckedChange={setInternational} />
+        </div>
+      </section>
+      <p className="mt-6 text-sm font-semibold">I'm here for</p>
+      <div className="mt-2 flex gap-2">
+        {MODES.map((m) => {
+          const on = intentions.includes(m);
+          return (
+            <button key={m} role="checkbox" aria-checked={on} onClick={() => setIntentions(on ? intentions.filter((x) => x !== m) : [...intentions, m])}
+              className={cn("h-11 rounded-full px-5 text-sm font-semibold", on ? (m === "friendship" ? "bg-friend text-primary-foreground" : "bg-collab text-primary-foreground") : "bg-muted text-muted-foreground")}>
+              {MODE_LABEL[m]}
+            </button>
+          );
+        })}
+      </div>
+      <Button disabled={save.isPending || intentions.length === 0 || !name.trim()} onClick={() => save.mutate()} className="mt-8 h-14 w-full rounded-full font-semibold disabled:opacity-40">{save.isPending ? "Saving…" : "Save changes"}</Button>
+    </div>
+  );
+}

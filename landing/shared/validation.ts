@@ -1,0 +1,175 @@
+// Rules for everything users type in: length limits, allowed values, and how each request body
+// is checked. The server, the test account and the forms all use this file, so a rule changes
+// in one place.
+
+export const MODES = ["friendship", "collaboration"] as const;
+export type Mode = (typeof MODES)[number];
+
+export const LIMITS = {
+  displayName: 80,
+  bio: 500,
+  university: 120,
+  city: 120,
+  interest: 40,
+  interests: 12,
+  postBody: 1500,
+  postTag: 30,
+  comment: 800,
+  message: 2000,
+  gameOption: 200,
+  ageMin: 16,
+  ageMax: 99,
+} as const;
+
+export const PAGE = { posts: 20, postsMax: 50, messages: 50, messagesMax: 200 } as const;
+
+export type Result<T> = { ok: true; value: T } | { ok: false; error: string };
+const ok = <T>(value: T): Result<T> => ({ ok: true, value });
+const err = <T = never>(error: string): Result<T> => ({ ok: false, error });
+
+type Input = Record<string, unknown>;
+const asInput = (v: unknown): Input => (v && typeof v === "object" && !Array.isArray(v) ? (v as Input) : {});
+const has = (b: Input, key: string) => Object.prototype.hasOwnProperty.call(b, key);
+
+export const isMode = (v: unknown): v is Mode => typeof v === "string" && (MODES as readonly string[]).includes(v);
+
+/** Trimmed string cut to `max` characters; anything that is not a string becomes "". */
+export const cleanText = (v: unknown, max: number): string => (typeof v === "string" ? v.trim().slice(0, max) : "");
+
+export function normalizeInterests(value: unknown): string[] {
+  if (!Array.isArray(value)) return [];
+  const out: string[] = [];
+  const seen = new Set<string>();
+  for (const item of value) {
+    if (typeof item !== "string") continue;
+    const interest = item.trim().replace(/\s+/g, " ").slice(0, LIMITS.interest);
+    const key = interest.toLocaleLowerCase();
+    if (!interest || seen.has(key)) continue;
+    seen.add(key);
+    out.push(interest);
+    if (out.length === LIMITS.interests) break;
+  }
+  return out;
+}
+
+// Saved for recommendations; the app doesn't sort anything by them yet.
+export function normalizeCity(value: unknown): string | null {
+  if (typeof value !== "string") return null;
+  return value.trim().replace(/\s+/g, " ").slice(0, LIMITS.city) || null;
+}
+
+export const internationalOptIn = (value: unknown): boolean => value === true;
+
+export function normalizeIntentions(value: unknown): Mode[] {
+  return Array.isArray(value) ? [...new Set(value.filter(isMode))] : [];
+}
+
+export type ProfileUpdate = {
+  display_name?: string;
+  bio?: string | null;
+  age?: number;
+  is_student?: boolean;
+  university?: string | null;
+  interests?: string[];
+  city?: string | null;
+  connect_internationally?: boolean;
+  intentions?: Mode[];
+  onboarded?: true;
+  space_tour_done?: true;
+};
+
+/** PATCH /me body → the fields to update. Unknown keys are ignored. */
+export function parseProfilePatch(input: unknown): Result<ProfileUpdate> {
+  const b = asInput(input);
+  const u: ProfileUpdate = {};
+  if (has(b, "display_name")) u.display_name = cleanText(b["display_name"], LIMITS.displayName) || "SEE member";
+  if (has(b, "bio")) u.bio = cleanText(b["bio"], LIMITS.bio) || null;
+  if (has(b, "age")) {
+    const age = Number(b["age"]);
+    if (!Number.isInteger(age) || age < LIMITS.ageMin || age > LIMITS.ageMax) return err(`Age must be between ${LIMITS.ageMin} and ${LIMITS.ageMax}`);
+    u.age = age;
+  }
+  if (has(b, "is_student")) u.is_student = Boolean(b["is_student"]);
+  if (has(b, "university")) u.university = cleanText(b["university"], LIMITS.university) || null;
+  if (has(b, "interests")) u.interests = normalizeInterests(b["interests"]);
+  if (has(b, "city")) u.city = normalizeCity(b["city"]);
+  if (has(b, "connect_internationally")) u.connect_internationally = internationalOptIn(b["connect_internationally"]);
+  if (has(b, "intentions")) {
+    const list = normalizeIntentions(b["intentions"]);
+    if (!list.length) return err("Choose at least one intention");
+    u.intentions = list;
+  }
+  if (b["onboarded"] === true) u.onboarded = true;
+  if (b["space_tour_done"] === true) u.space_tour_done = true;
+  return ok(u);
+}
+
+export function parseNewPost(input: unknown): Result<{ mode: Mode; body: string; tag: string }> {
+  const b = asInput(input);
+  const body = cleanText(b["body"], LIMITS.postBody);
+  const mode = b["mode"];
+  if (!isMode(mode)) return err("Choose a feed");
+  if (!body) return err("Write something first");
+  return ok({ mode, body, tag: cleanText(b["tag"], LIMITS.postTag) });
+}
+
+export function parseComment(input: unknown): Result<{ body: string }> {
+  const body = cleanText(asInput(input)["body"], LIMITS.comment);
+  return body ? ok({ body }) : err("Write a comment first");
+}
+
+export function parseMessage(input: unknown): Result<{ body: string; kind: "text" | "guide" }> {
+  const b = asInput(input);
+  const body = cleanText(b["body"], LIMITS.message);
+  return body ? ok({ body, kind: b["kind"] === "guide" ? "guide" : "text" }) : err("Write a message first");
+}
+
+export type NewGame =
+  | { type: "two_truths"; options: string[]; lie_index: number }
+  | { type: "would_you_rather"; options: string[] };
+
+export function parseNewGame(input: unknown): Result<NewGame> {
+  const b = asInput(input);
+  const options = Array.isArray(b["options"]) ? b["options"].map((o) => cleanText(o, LIMITS.gameOption)) : [];
+  if (b["type"] === "two_truths") {
+    const lie = Number(b["lie_index"]);
+    if (options.length !== 3 || options.some((o) => !o) || ![0, 1, 2].includes(lie)) return err("Write three statements and mark the lie");
+    return ok({ type: "two_truths", options, lie_index: lie });
+  }
+  if (b["type"] === "would_you_rather") {
+    if (options.length !== 2 || options.some((o) => !o)) return err("Two options needed");
+    return ok({ type: "would_you_rather", options });
+  }
+  return err("Unknown game type");
+}
+
+export function parseVoteChoice(input: unknown, optionCount: number): Result<number> {
+  const choice = Number(asInput(input)["choice"]);
+  return Number.isInteger(choice) && choice >= 0 && choice < optionCount ? ok(choice) : err("Pick one of the options");
+}
+
+/** Page size from a query string value, clamped to [1, max]. */
+export function parseLimit(value: unknown, fallback: number, max: number): number {
+  const n = Number(value);
+  return Number.isInteger(n) && n > 0 ? Math.min(n, max) : fallback;
+}
+
+export type FeedScope = "in" | "out";
+export const isFeedScope = (v: unknown): v is FeedScope => v === "in" || v === "out";
+
+// ---------- Cursors ----------
+// A cursor marks where the previous page ended: "<time with microseconds>~<id>".
+// The server creates it and the app sends it back as is.
+const CURSOR_TS = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{1,6})?Z$/;
+const CURSOR_ID = /^[A-Za-z0-9-]{1,64}$/;
+
+export const makeCursor = (ts: string, id: string) => `${ts}~${id}`;
+
+export function parseCursor(value: unknown): { ts: string; id: string } | null {
+  if (typeof value !== "string") return null;
+  const i = value.lastIndexOf("~");
+  if (i <= 0) return null;
+  const ts = value.slice(0, i);
+  const id = value.slice(i + 1);
+  return CURSOR_TS.test(ts) && CURSOR_ID.test(id) ? { ts, id } : null;
+}

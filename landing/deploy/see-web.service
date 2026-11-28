@@ -1,0 +1,21 @@
+# Only for running without Docker. Copy to /etc/systemd/system/see-web.service
+[Unit]
+Description=SEE web app (TanStack Start, Node)
+After=network.target
+
+[Service]
+User=see
+WorkingDirectory=/opt/see
+Environment=SEE_API_URL=http://127.0.0.1:8787
+Environment=NODE_ENV=production HOST=127.0.0.1 PORT=3000
+ExecStart=/usr/bin/node .output/server/index.mjs
+Restart=always
+RestartSec=3
+NoNewPrivileges=true
+ProtectSystem=strict
+ProtectHome=true
+PrivateTmp=true
+ReadWritePaths=/opt/see
+
+[Install]
+WantedBy=multi-user.target

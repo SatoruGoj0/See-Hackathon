@@ -1,0 +1,51 @@
+# SEE: database, API and web app. nginx on the server handles HTTPS in front of them.
+services:
+  db:
+    image: postgres:17-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: see
+      POSTGRES_USER: see
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in .env}
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U see -d see"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+    # No ports: only the API container can reach the database.
+
+  api:
+    build:
+      context: .
+      dockerfile: server/Dockerfile
+    restart: unless-stopped
+    depends_on:
+      db:
+        condition: service_healthy
+    environment:
+      DATABASE_URL: postgres://see:${POSTGRES_PASSWORD}@db:5432/see
+      APP_URL: ${APP_URL:?set APP_URL in .env}
+      GOOGLE_CLIENT_ID: ${GOOGLE_CLIENT_ID:?set GOOGLE_CLIENT_ID in .env}
+      GOOGLE_CLIENT_SECRET: ${GOOGLE_CLIENT_SECRET:?set GOOGLE_CLIENT_SECRET in .env}
+    ports:
+      - "127.0.0.1:8787:8787"
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:8787/api/health').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"]
+      interval: 15s
+      timeout: 5s
+      retries: 3
+
+  web:
+    build: .
+    restart: unless-stopped
+    depends_on:
+      - api
+    environment:
+      SEE_API_URL: http://api:8787
+    ports:
+      - "127.0.0.1:3000:3000"
+
+volumes:
+  pgdata:

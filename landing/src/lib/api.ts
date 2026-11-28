@@ -1,0 +1,43 @@
+// Every screen loads and saves data through api(). Signed-in users talk to the server at /api;
+// the test account answers the same requests from the browser (see demo.ts).
+import { demoApi, DemoError, isDemo } from "./demo";
+
+export class ApiError extends Error {
+  constructor(public status: number, message: string) {
+    super(message);
+  }
+}
+
+type ApiInit = { method?: string; body?: unknown };
+
+async function serverApi(path: string, method: string, body: unknown): Promise<unknown> {
+  let res: Response;
+  try {
+    res = await fetch(`/api${path}`, {
+      method,
+      credentials: "same-origin",
+      headers: body === undefined ? undefined : { "content-type": "application/json" },
+      body: body === undefined ? undefined : JSON.stringify(body),
+    });
+  } catch {
+    throw new ApiError(0, "Can't reach the server. Check your connection.");
+  }
+  const data = (await res.json().catch(() => null)) as { error?: string } | null;
+  if (!res.ok) {
+    const message = res.status === 401 ? "Please sign in" : (data?.error ?? `Request failed (${res.status})`);
+    throw new ApiError(res.status, message);
+  }
+  return data;
+}
+
+export async function api<T = unknown>(path: string, init?: ApiInit): Promise<T> {
+  if (isDemo()) {
+    try {
+      return structuredClone(demoApi(path, init?.method ?? "GET", init?.body)) as T;
+    } catch (error) {
+      if (error instanceof DemoError) throw new ApiError(error.status, error.message);
+      throw error;
+    }
+  }
+  return (await serverApi(path, init?.method ?? "GET", init?.body)) as T;
+}

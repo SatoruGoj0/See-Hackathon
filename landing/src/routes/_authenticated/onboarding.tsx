@@ -1,0 +1,200 @@
+import { createFileRoute, redirect, useNavigate } from "@tanstack/react-router";
+import { useMutation, useQueryClient } from "@tanstack/react-query";
+import { useState } from "react";
+import { toast } from "sonner";
+import { Check, ChevronLeft, GraduationCap, HeartHandshake, Lightbulb } from "lucide-react";
+import { InterestInput } from "@/components/see/InterestInput";
+import { api } from "@/lib/api";
+import { type Mode } from "@/lib/see";
+import { OTHER_UNIVERSITY, UNIVERSITIES } from "@/lib/universities";
+import { cn } from "@/lib/utils";
+import { LIMITS } from "../../../shared/validation";
+
+export const Route = createFileRoute("/_authenticated/onboarding")({
+  beforeLoad: ({ context }) => {
+    if (context.me.onboarded) throw redirect({ to: "/app" });
+  },
+  head: () => ({ meta: [
+    { title: "Set up your SEE profile" }, { name: "robots", content: "noindex" },
+    { name: "description", content: "Choose your interests and intentions to join your first SEE Spaces." },
+    { property: "og:title", content: "Set up your SEE profile" },
+    { property: "og:description", content: "Choose your interests and intentions to join your first SEE Spaces." },
+    { property: "og:type", content: "website" },
+    { name: "twitter:card", content: "summary" },
+  ] }),
+  component: Onboarding,
+});
+
+type Step = "check" | "intention" | "about";
+
+function Onboarding() {
+  const { me } = Route.useRouteContext();
+  const navigate = useNavigate();
+  const qc = useQueryClient();
+  const [step, setStep] = useState<Step>("check");
+  const [age, setAge] = useState(me.age ? String(me.age) : "");
+  const [student, setStudent] = useState<boolean | null>(me.is_student);
+  const [uni, setUni] = useState(me.university ?? UNIVERSITIES[0]!);
+  const [uniSearch, setUniSearch] = useState("");
+  const [intentions, setIntentions] = useState<Mode[]>(me.intentions ?? []);
+  const [interests, setInterests] = useState<string[]>(me.interests ?? []);
+  const [city, setCity] = useState(me.city ?? "");
+  const [intro, setIntro] = useState(me.bio ?? "");
+
+  const ageNum = Number(age);
+  const ageValid = Number.isInteger(ageNum) && ageNum >= LIMITS.ageMin && ageNum <= LIMITS.ageMax;
+  const checkValid = ageValid && student !== null && (!student || !!uni);
+
+  const save = useMutation({
+    // skip = true sends the required answers only and leaves the "about you" fields empty
+    mutationFn: (skip: boolean) =>
+      api("/me", {
+        method: "PATCH",
+        body: {
+          age: ageNum,
+          is_student: student,
+          university: student ? uni : null,
+          intentions,
+          interests: skip ? [] : interests,
+          city: skip ? null : city,
+          bio: skip ? null : intro,
+          onboarded: true,
+        },
+      }),
+    onSuccess: async () => {
+      qc.removeQueries({ queryKey: ["me"] });
+      await qc.invalidateQueries();
+      navigate({ to: "/app" });
+    },
+    onError: (e) => toast.error(e instanceof Error ? e.message : "Couldn't save"),
+  });
+
+  const stepNumber: Record<Step, number> = { check: 1, intention: 2, about: 3 };
+  const progress = Math.round((stepNumber[step] / 3) * 100);
+  const back = () => setStep(step === "about" ? "intention" : "check");
+
+  return (
+    <div className="min-h-screen bg-background">
+      <div className="mx-auto flex min-h-screen max-w-lg flex-col px-6 py-6">
+        <div className="grid grid-cols-[44px_1fr_44px] items-center">
+          {step !== "check" ? (
+            <button onClick={back} aria-label="Back" className="inline-flex h-11 w-11 items-center justify-center rounded-full hover:bg-muted">
+              <ChevronLeft strokeWidth={1.5} />
+            </button>
+          ) : <span />}
+          <span className="text-center font-brand text-2xl font-black">SEE</span>
+        </div>
+        <div className="mt-6 flex justify-between text-xs font-medium text-muted-foreground">
+          <span>Step {stepNumber[step]} of 3</span>
+          <span>About a minute</span>
+        </div>
+        <div className="mt-2 h-1.5 rounded-full bg-muted">
+          <div className="h-full rounded-full bg-accent transition-all duration-300" style={{ width: `${progress}%` }} />
+        </div>
+
+        {step === "check" && (
+          <section className="mt-10 flex flex-1 flex-col">
+            <h1 className="text-3xl font-semibold">Quick check</h1>
+            <p className="mt-2 text-muted-foreground">Hi {me.display_name.split(" ")[0]}, just two things before we find your Space.</p>
+            <label htmlFor="age" className="mt-8 text-sm font-semibold">Age</label>
+            <input id="age" inputMode="numeric" value={age} onChange={(e) => setAge(e.target.value.replace(/\D/g, "").slice(0, 2))}
+              placeholder="e.g. 21" className="mt-2 h-14 rounded-2xl border border-input bg-card px-4 text-base outline-hidden focus:border-accent" />
+            {age && !ageValid && <p className="mt-2 text-sm text-destructive">You need to be at least {LIMITS.ageMin} to join SEE.</p>}
+
+            <p className="mt-8 text-sm font-semibold">Are you a university student?</p>
+            <div role="radiogroup" className="mt-3 grid grid-cols-2 gap-3">
+              {[{ v: true, l: "Yes" }, { v: false, l: "No" }].map((o) => (
+                <button key={o.l} role="radio" aria-checked={student === o.v} onClick={() => setStudent(o.v)}
+                  className={cn("h-14 rounded-2xl border text-base font-semibold transition-colors", student === o.v ? "border-accent bg-tint text-foreground" : "border-input bg-card")}>
+                  {o.l}
+                </button>
+              ))}
+            </div>
+            {student && (
+              <div className="mt-6">
+                <label htmlFor="uni-search" className="flex items-center gap-2 text-sm font-semibold"><GraduationCap className="h-4 w-4" strokeWidth={1.5} /> Select your university</label>
+                <input id="uni-search" value={uniSearch} onChange={(e) => setUniSearch(e.target.value)} placeholder="Search universities"
+                  className="mt-2 h-12 w-full rounded-2xl border border-input bg-card px-4 outline-hidden focus:border-accent" />
+                <div className="mt-2 max-h-56 overflow-auto rounded-2xl border border-input bg-card">
+                  {UNIVERSITIES.filter((u) => u.toLowerCase().includes(uniSearch.toLowerCase())).map((u) => (
+                    <button key={u} onClick={() => setUni(u)} className="flex w-full items-center justify-between px-4 py-3 text-left text-sm hover:bg-muted">
+                      <span>{u}</span>{uni === u && <Check className="h-4 w-4 text-accent" strokeWidth={2} />}
+                    </button>
+                  ))}
+                  {UNIVERSITIES.every((u) => !u.toLowerCase().includes(uniSearch.toLowerCase())) && <p className="px-4 py-3 text-sm text-muted-foreground">No universities found.</p>}
+                </div>
+                {uni !== OTHER_UNIVERSITY && (
+                  <span className="mt-3 inline-flex items-center gap-1.5 rounded-full bg-tint px-3 py-1.5 text-sm font-semibold text-accent">
+                    Student
+                  </span>
+                )}
+              </div>
+            )}
+            <div className="flex-1" />
+            <button disabled={!checkValid} onClick={() => setStep("intention")} className="mt-10 h-14 rounded-full bg-primary font-semibold text-primary-foreground disabled:opacity-40">Continue</button>
+          </section>
+        )}
+
+        {step === "intention" && (
+          <section className="mt-10 flex flex-1 flex-col">
+            <h1 className="text-3xl font-semibold">What brings you to SEE?</h1>
+            <p className="mt-2 text-muted-foreground">Choose one or both. You'll get a feed and a Space for each.</p>
+            <div className="mt-8 space-y-4">
+              {([
+                { m: "friendship", icon: HeartHandshake, title: "Friendship", desc: "Meet people to explore, share hobbies and build a circle.", pills: ["Coffee walks", "Games", "Language exchange"], cls: "border-friend bg-friend-tint", txt: "text-friend" },
+                { m: "collaboration", icon: Lightbulb, title: "Collaboration", desc: "Find people with complementary skills to build something.", pills: ["Side projects", "Hackathons", "Skill swaps"], cls: "border-collab bg-collab-tint", txt: "text-collab" },
+              ] as const).map((o) => {
+                const on = intentions.includes(o.m);
+                return (
+                  <button key={o.m} role="checkbox" aria-checked={on}
+                    onClick={() => setIntentions(on ? intentions.filter((x) => x !== o.m) : [...intentions, o.m])}
+                    className={cn("w-full rounded-3xl border-2 p-5 text-left transition-colors", on ? o.cls : "border-border bg-card")}>
+                    <div className="flex items-start justify-between">
+                      <o.icon className={cn("h-7 w-7", o.txt)} strokeWidth={1.5} />
+                      <span className={cn("inline-flex h-6 w-6 items-center justify-center rounded-full border", on ? "border-transparent bg-foreground text-background" : "border-input")}>
+                        {on && <Check className="h-4 w-4" />}
+                      </span>
+                    </div>
+                    <p className={cn("mt-4 text-xl font-semibold", o.txt)}>{o.title}</p>
+                    <p className="mt-1 text-sm text-muted-foreground">{o.desc}</p>
+                    <div className="mt-3 flex flex-wrap gap-2">
+                      {o.pills.map((p) => <span key={p} className="rounded-full bg-card px-3 py-1 text-xs font-medium">{p}</span>)}
+                    </div>
+                  </button>
+                );
+              })}
+            </div>
+            <div className="flex-1" />
+            <button disabled={intentions.length === 0} onClick={() => setStep("about")} className="mt-10 h-14 rounded-full bg-primary font-semibold text-primary-foreground disabled:opacity-40">Continue</button>
+          </section>
+        )}
+
+        {step === "about" && (
+          <section className="mt-10 flex flex-1 flex-col">
+            <h1 className="text-3xl font-semibold">A bit about you</h1>
+            <p className="mt-2 text-muted-foreground">All optional. You can change it later in your profile.</p>
+
+            <InterestInput value={interests} onChange={setInterests} className="mt-8" />
+
+            <label htmlFor="city" className="mt-8 text-sm font-semibold">City</label>
+            <input id="city" autoComplete="address-level2" maxLength={LIMITS.city} value={city} onChange={(e) => setCity(e.target.value)}
+              className="mt-2 h-14 rounded-2xl border border-input bg-card px-4 text-base outline-hidden focus:border-accent" />
+
+            <label htmlFor="intro" className="mt-8 text-sm font-semibold">Intro</label>
+            <p id="intro-hint" className="mt-1 text-sm text-muted-foreground">We'll post it as your first message in each Space you join.</p>
+            <textarea id="intro" aria-describedby="intro-hint" value={intro} onChange={(e) => setIntro(e.target.value.slice(0, LIMITS.bio))} rows={4}
+              placeholder="Hi! I'm into film photography and long walks."
+              className="mt-2 rounded-2xl border border-input bg-card p-4 text-base outline-hidden focus:border-accent" />
+            <p className="mt-1 text-right text-xs text-muted-foreground">{intro.length}/{LIMITS.bio}</p>
+
+            <div className="flex-1" />
+            <button disabled={save.isPending} onClick={() => save.mutate(false)} className="mt-10 h-14 rounded-full bg-primary font-semibold text-primary-foreground disabled:opacity-40">
+              {save.isPending ? "Finding your Space…" : "Find my Space"}
+            </button>
+            <button disabled={save.isPending} onClick={() => save.mutate(true)} className="mt-3 h-12 rounded-full font-semibold text-muted-foreground hover:text-foreground">Skip for now</button>
+          </section>
+        )}
+      </div>
+    </div>
+  );
+}

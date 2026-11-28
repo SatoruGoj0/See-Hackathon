@@ -1,0 +1,107 @@
+import { createFileRoute, Link, Outlet, redirect, useNavigate } from "@tanstack/react-router";
+import { useQueryClient } from "@tanstack/react-query";
+import { useMemo } from "react";
+import { HeartHandshake, Lightbulb, LogOut, MessagesSquare, Newspaper, UserRound } from "lucide-react";
+import { ModeProvider, useMode } from "@/components/see/mode";
+import { PersonAvatar } from "@/components/see/PersonAvatar";
+import { api } from "@/lib/api";
+import { initialsOf, MODE_LABEL, type Mode } from "@/lib/see";
+import { cn } from "@/lib/utils";
+
+export const Route = createFileRoute("/_authenticated/app")({
+  beforeLoad: ({ context }) => {
+    if (!context.me.onboarded) throw redirect({ to: "/onboarding" });
+  },
+  head: () => ({ meta: [{ title: "SEE" }, { name: "robots", content: "noindex" }] }),
+  component: AppLayout,
+});
+
+function AppLayout() {
+  const { me } = Route.useRouteContext();
+  // Keep the same array between renders, so ModeProvider doesn't reset the chosen mode.
+  const key = me.intentions.join(",");
+  const available = useMemo<Mode[]>(() => (key ? (key.split(",") as Mode[]) : ["friendship"]), [key]);
+  return (
+    <ModeProvider available={available}>
+      <Shell />
+    </ModeProvider>
+  );
+}
+
+function Shell() {
+  const { me } = Route.useRouteContext();
+  const { mode, setMode, available } = useMode();
+  const qc = useQueryClient();
+  const navigate = useNavigate();
+
+  async function signOut() {
+    await qc.cancelQueries();
+    await api("/auth/logout", { method: "POST" }).catch(() => {});
+    qc.clear();
+    navigate({ to: "/auth", replace: true });
+  }
+
+  const nav = [
+    { to: "/app", label: "Feed", icon: Newspaper, exact: true },
+    { to: "/app/spaces", label: "Spaces", icon: MessagesSquare, exact: false },
+    { to: "/app/profile", label: "Profile", icon: UserRound, exact: false },
+  ] as const;
+
+  return (
+    <div className={cn("min-h-screen bg-background transition-colors duration-200", mode === "friendship" ? "theme-friendship" : "theme-collaboration")}>
+      <header className="sticky top-0 z-40 h-[var(--app-header-height)] border-b border-border bg-background/95 backdrop-blur-sm">
+        <div className="mx-auto grid h-full max-w-6xl grid-cols-[auto_minmax(0,1fr)_auto] items-center gap-4 px-4 py-3">
+          <Link to="/app" className="font-brand text-2xl font-black text-primary">SEE</Link>
+          <div className="flex justify-center">
+            {available.length > 1 && (
+              <div role="radiogroup" aria-label="Mode" className="inline-flex rounded-full bg-muted p-1">
+                {available.map((m) => (
+                  <button key={m} role="radio" aria-checked={mode === m} onClick={() => setMode(m)}
+                    className={cn("inline-flex h-9 items-center gap-1.5 rounded-full px-3 text-sm font-semibold transition-colors sm:px-4",
+                      mode === m ? (m === "friendship" ? "bg-friend text-primary-foreground" : "bg-collab text-primary-foreground") : "text-muted-foreground")}>
+                    {m === "friendship" ? <HeartHandshake className="h-4 w-4" strokeWidth={1.5} /> : <Lightbulb className="h-4 w-4" strokeWidth={1.5} />}
+                    <span className="hidden sm:inline">{MODE_LABEL[m]}</span>
+                  </button>
+                ))}
+              </div>
+            )}
+          </div>
+          <div className="flex items-center gap-2">
+            <PersonAvatar size={32} author={{ id: me.id, name: me.display_name, initials: initialsOf(me.display_name), avatarUrl: me.avatar_url, hue: 30, isDemo: false }} />
+            <button onClick={signOut} aria-label="Sign out" className="inline-flex h-11 w-11 items-center justify-center rounded-full hover:bg-muted">
+              <LogOut className="h-5 w-5" strokeWidth={1.5} />
+            </button>
+          </div>
+        </div>
+      </header>
+
+      <div className="mx-auto grid max-w-6xl gap-6 px-4 pb-24 pt-6 md:grid-cols-[200px_minmax(0,1fr)]">
+        <nav className="hidden md:block">
+          <ul className="sticky top-24 space-y-1">
+            {nav.map((n) => (
+              <li key={n.to}>
+                <Link to={n.to} activeOptions={{ exact: n.exact }}
+                  className="flex h-11 items-center gap-3 rounded-2xl px-4 text-sm font-semibold text-muted-foreground hover:bg-muted data-[status=active]:bg-tint data-[status=active]:text-primary">
+                  <n.icon className="h-5 w-5" strokeWidth={1.5} /> {n.label}
+                </Link>
+              </li>
+            ))}
+          </ul>
+        </nav>
+        <main className="min-w-0"><Outlet /></main>
+      </div>
+
+      <nav className="fixed inset-x-0 bottom-0 z-20 border-t border-border bg-background md:hidden">
+        <ul className="grid grid-cols-3">
+          {nav.map((n) => (
+            <li key={n.to}>
+              <Link to={n.to} activeOptions={{ exact: n.exact }} className="flex h-16 flex-col items-center justify-center gap-1 text-xs font-semibold text-muted-foreground data-[status=active]:text-primary">
+                <n.icon className="h-5 w-5" strokeWidth={1.5} /> {n.label}
+              </Link>
+            </li>
+          ))}
+        </ul>
+      </nav>
+    </div>
+  );
+}

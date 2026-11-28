@@ -1,0 +1,104 @@
+import { infiniteQueryOptions, queryOptions } from "@tanstack/react-query";
+import { MODES as SHARED_MODES, type FeedScope, type Mode } from "../../shared/validation";
+import { api } from "./api";
+
+export type { FeedScope, Mode };
+export const MODES: Mode[] = [...SHARED_MODES];
+export const MODE_LABEL: Record<Mode, string> = { friendship: "Friendship", collaboration: "Collaboration" };
+
+export const FEED_SCOPES: FeedScope[] = ["in", "out"];
+export const FEED_SCOPE_LABEL: Record<FeedScope, string> = { in: "In network", out: "Out network" };
+
+export type Author = { id: string; name: string; initials: string; avatarUrl: string | null; hue: number; isDemo: boolean };
+/** Author as the API returns it, alongside the content that references it. */
+export type AuthorRow = { id: string; name: string; initials: string | null; avatar_url: string | null; hue: number; is_persona: boolean };
+export type Authors = Record<string, Author>;
+
+export function initialsOf(name: string) {
+  const parts = name.trim().split(/\s+/).filter(Boolean);
+  return ((parts[0]?.[0] ?? "") + (parts[1]?.[0] ?? "")).toUpperCase() || "?";
+}
+
+export const GUIDE_AUTHOR: Author = { id: "seeguide", name: "SEEGuide", initials: "SG", avatarUrl: null, hue: 182, isDemo: true };
+
+export function toAuthors(rows: AuthorRow[] | undefined, into: Authors = {}): Authors {
+  for (const r of rows ?? []) {
+    const name = r.name || "SEE member";
+    into[r.id] = { id: r.id, name, initials: r.initials || initialsOf(name), avatarUrl: r.avatar_url, hue: r.hue, isDemo: r.is_persona };
+  }
+  return into;
+}
+
+export type Me = {
+  id: string; email: string | null; display_name: string; avatar_url: string | null; bio: string | null;
+  age: number | null; is_student: boolean | null; university: string | null; intentions: Mode[]; interests: string[]; onboarded: boolean;
+  city: string | null; connect_internationally: boolean; space_tour_done: boolean;
+};
+export type Comment = { id: string; user_id: string | null; persona_id: string | null; body: string; created_at: string };
+export type Post = { id: string; mode: Mode; user_id: string | null; persona_id: string | null; tag: string; body: string; created_at: string; cursor: string; likes: string[]; comments: Comment[] };
+export type Space = { id: string; name: string; mode: Mode; description: string; is_demo: boolean; persona_ids: string[]; member_count?: number };
+export type Message = { id: string; space_id: string; user_id: string | null; persona_id: string | null; kind: "text" | "guide" | "intro"; body: string; created_at: string; cursor: string };
+export type Game = { id: string; user_id: string; type: "two_truths" | "would_you_rather"; options: string[]; revealed: boolean; lie_index: number | null; created_at: string; votes: { user_id: string; choice: number }[] };
+
+export type PostsPage = { items: Post[]; authors: AuthorRow[]; next: string | null };
+export type MessagesPage = { items: Message[]; authors: AuthorRow[]; hasMore: boolean };
+
+export const meQuery = () => queryOptions({ queryKey: ["me"], queryFn: () => api<Me>("/me"), retry: false });
+
+export const postsQuery = (mode: Mode, scope: FeedScope) =>
+  infiniteQueryOptions({
+    queryKey: ["posts", mode, scope],
+    initialPageParam: null as string | null,
+    queryFn: ({ pageParam }) =>
+      api<PostsPage>(`/posts?mode=${mode}&scope=${scope}${pageParam ? `&before=${encodeURIComponent(pageParam)}` : ""}`),
+    getNextPageParam: (last) => last.next,
+  });
+
+export const mySpacesQuery = () => queryOptions({ queryKey: ["my-spaces"], queryFn: () => api<Space[]>("/spaces") });
+
+export const spaceQuery = (id: string) =>
+  queryOptions({
+    queryKey: ["space", id],
+    queryFn: async () => {
+      const r = await api<{ space: Space; memberIds: string[]; authors: AuthorRow[] }>(`/spaces/${id}`);
+      return { ...r, authors: toAuthors(r.authors) };
+    },
+  });
+
+/**
+ * Pages of a Space chat, newest page first; each page's items are oldest first.
+ * New messages are merged into the first page by useSpaceMessages (polling with ?after=).
+ */
+export const messagesQuery = (id: string) =>
+  infiniteQueryOptions({
+    queryKey: ["messages", id],
+    initialPageParam: null as string | null,
+    queryFn: ({ pageParam }) => api<MessagesPage>(`/spaces/${id}/messages${pageParam ? `?before=${encodeURIComponent(pageParam)}` : ""}`),
+    getNextPageParam: (last) => (last.hasMore && last.items[0] ? last.items[0].cursor : null),
+    staleTime: Infinity, // kept fresh by polling, not by refetching every page
+  });
+
+export const gamesQuery = (id: string) =>
+  queryOptions({
+    queryKey: ["games", id],
+    queryFn: async () => {
+      const r = await api<{ items: Game[]; authors: AuthorRow[] }>(`/spaces/${id}/games`);
+      return { items: r.items, authors: toAuthors(r.authors) };
+    },
+    refetchInterval: 5000,
+  });
+
+export function resolveAuthor(map: Authors | undefined, userId: string | null, personaId: string | null): Author {
+  const key = personaId ?? userId ?? "";
+  return map?.[key] ?? { id: key, name: "SEE member", initials: initialsOf("SEE member"), avatarUrl: null, hue: 100, isDemo: false };
+}
+
+export function timeAgo(iso: string) {
+  const s = Math.max(1, Math.round((Date.now() - new Date(iso).getTime()) / 1000));
+  if (s < 60) return "just now";
+  const m = Math.round(s / 60);
+  if (m < 60) return `${m}m`;
+  const h = Math.round(m / 60);
+  if (h < 24) return `${h}h`;
+  return `${Math.round(h / 24)}d`;
+}
