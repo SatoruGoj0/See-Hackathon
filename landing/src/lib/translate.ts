@@ -1,6 +1,6 @@
 import type { TranslateLang } from "../../shared/validation";
 import { useT } from "../i18n";
-import { usePreferences } from "./preferences";
+import { setPreferences, usePreferences } from "./preferences";
 
 export type InlineTranslationEntry = {
   originalText: string;
@@ -67,11 +67,25 @@ export function needsTranslation(text: string, targetLang: TranslateLang): boole
 }
 
 /**
- * Translation settings. Messages and posts are translated into the interface language (one
- * language setting for the whole app); whether that happens without a tap is set in Settings.
+ * Translation settings: defaults to following the interface language (`translateLang === "auto"`),
+ * with quick overrides for EN / KA / RU and auto-translate toggles synced across Chat, Feed, and Settings.
  */
-export function useTranslatePreferences(): { preferredLang: TranslateLang; autoTranslateChat: boolean; autoTranslateFeed: boolean } {
+export function useTranslatePreferences(): {
+  preferredLang: TranslateLang;
+  setPreferredLang: (lang: TranslateLang) => void;
+  autoTranslateChat: boolean;
+  setAutoTranslateChat: (enabled: boolean) => void;
+  autoTranslateFeed: boolean;
+  setAutoTranslateFeed: (enabled: boolean) => void;
+} {
   const { lang } = useT();
-  const { autoTranslateChat, autoTranslateFeed } = usePreferences();
-  return { preferredLang: lang, autoTranslateChat, autoTranslateFeed };
+  const { translateLang, autoTranslateChat, autoTranslateFeed } = usePreferences();
+  return {
+    preferredLang: translateLang === "auto" ? lang : translateLang,
+    setPreferredLang: (next) => setPreferences({ translateLang: next }),
+    autoTranslateChat,
+    setAutoTranslateChat: (enabled) => setPreferences({ autoTranslateChat: enabled }),
+    autoTranslateFeed,
+    setAutoTranslateFeed: (enabled) => setPreferences({ autoTranslateFeed: enabled }),
+  };
 }

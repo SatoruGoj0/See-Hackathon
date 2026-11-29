@@ -2,7 +2,8 @@ import { createFileRoute, Link, useNavigate } from "@tanstack/react-router";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { toast } from "sonner";
-import { AtSign, CalendarCheck, CalendarPlus, ChevronLeft, Eye, MoreHorizontal, PanelRight, Send, Shuffle, Sparkle } from "lucide-react";
+import { AtSign, CalendarCheck, CalendarPlus, ChevronLeft, Eye, Languages, MoreHorizontal, PanelRight, Send, Shuffle, Sparkle } from "lucide-react";
+import { Switch } from "@/components/ui/switch";
 import {
   AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription,
   AlertDialogFooter, AlertDialogHeader, AlertDialogTitle,
@@ -20,7 +21,7 @@ import { formatLangName, needsTranslation, useTranslatePreferences } from "@/lib
 import { applyMention, filterMentionCandidates, findActiveMention, mentionsUser, parseMentions } from "@/lib/mentions";
 import { useSpaceMessages } from "@/lib/use-space-messages";
 import { usePreferences } from "@/lib/preferences";
-import { LIMITS } from "../../../shared/validation";
+import { LIMITS, TRANSLATE_LANGS } from "../../../shared/validation";
 import { daySeed, ENCOURAGEMENT, pick, TOPICS, WOULD_YOU_RATHER } from "@/lib/seeguide";
 import { cn } from "@/lib/utils";
 import { formatWhen, timeAgo, useT } from "@/i18n";
@@ -281,7 +282,7 @@ function Chat({
   const [cursor, setCursor] = useState(0);
   const [mentionIdx, setMentionIdx] = useState(0);
   const [dismissedAt, setDismissedAt] = useState<number | null>(null);
-  const { preferredLang, autoTranslateChat } = useTranslatePreferences();
+  const { preferredLang, setPreferredLang, autoTranslateChat, setAutoTranslateChat } = useTranslatePreferences();
   const [msgTranslations, setMsgTranslations] = useState<Record<string, MsgTranslation>>({});
   const attemptedRef = useRef<Set<string>>(new Set());
   const scroller = useRef<HTMLDivElement>(null);
@@ -461,6 +462,45 @@ function Chat({
           <span className="shrink-0 text-xs font-semibold text-primary">{t("chat.going", { count: nextMeetup.attendee_count })}</span>
         </button>
       )}
+      <div className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-b border-border px-4 py-2">
+        <div className="flex items-center gap-2 text-xs text-muted-foreground">
+          <Languages className="h-3.5 w-3.5 shrink-0 text-primary" strokeWidth={1.75} aria-hidden="true" />
+          <span className="font-semibold text-foreground">{t("translate.chatTo")}</span>
+          <div
+            role="group"
+            aria-label={t("translate.chatTo")}
+            className="inline-flex h-7 items-center gap-0.5 rounded-full border border-border bg-muted/45 p-0.5"
+          >
+            {TRANSLATE_LANGS.map((code) => {
+              const active = preferredLang === code;
+              return (
+                <button
+                  key={code}
+                  type="button"
+                  aria-pressed={active}
+                  onClick={() => setPreferredLang(code)}
+                  className={cn(
+                    "h-6 rounded-full px-2 text-[11px] font-semibold uppercase transition-colors",
+                    active
+                      ? "bg-background text-primary shadow-xs"
+                      : "text-muted-foreground hover:text-foreground",
+                  )}
+                >
+                  {code}
+                </button>
+              );
+            })}
+          </div>
+        </div>
+        <label className="flex cursor-pointer items-center gap-2 text-xs font-medium text-muted-foreground">
+          <span>{t("translate.auto")}</span>
+          <Switch
+            checked={autoTranslateChat}
+            onCheckedChange={setAutoTranslateChat}
+            aria-label={t("translate.auto")}
+          />
+        </label>
+      </div>
       <div
         ref={scroller}
         onScroll={(e) => { const el = e.currentTarget; nearBottom.current = el.scrollHeight - el.scrollTop - el.clientHeight < 80; }}

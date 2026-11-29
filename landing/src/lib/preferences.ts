@@ -14,6 +14,7 @@ export type Preferences = {
   /** Show browser notifications on this device (the browser also has to allow them). */
   browserNotifications: boolean;
   /** Translate other people's chat messages / feed posts into the interface language without a tap. */
+  translateLang: "auto" | "en" | "ka" | "ru";
   autoTranslateChat: boolean;
   autoTranslateFeed: boolean;
 };
@@ -25,6 +26,7 @@ export const DEFAULT_PREFERENCES: Preferences = {
   reduceMotion: false,
   enterToSend: true,
   browserNotifications: false,
+  translateLang: "auto",
   autoTranslateChat: false,
   autoTranslateFeed: false,
 };
@@ -46,7 +48,8 @@ function read(): Preferences {
   let stored: Partial<Preferences> = {};
   try {
     const parsed: unknown = JSON.parse(raw ?? "{}");
-    if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) stored = parsed as Partial<Preferences>;
+    if (parsed && typeof parsed === "object" && !Array.isArray(parsed))
+      stored = parsed as Partial<Preferences>;
   } catch {
     stored = {};
   }
@@ -73,7 +76,10 @@ export function setPreferences(patch: Partial<Preferences>) {
 
 export function usePreferences(): Preferences {
   return useSyncExternalStore(
-    (cb) => { listeners.add(cb); return () => listeners.delete(cb); },
+    (cb) => {
+      listeners.add(cb);
+      return () => listeners.delete(cb);
+    },
     getPreferences,
     () => DEFAULT_PREFERENCES,
   );
@@ -82,7 +88,9 @@ export function usePreferences(): Preferences {
 /** Puts the settings on <html> as classes; styles.css does the rest. */
 export function applyPreferences(p: Preferences = getPreferences()) {
   const root = document.documentElement;
-  const dark = p.theme === "dark" || (p.theme === "system" && window.matchMedia("(prefers-color-scheme: dark)").matches);
+  const dark =
+    p.theme === "dark" ||
+    (p.theme === "system" && window.matchMedia("(prefers-color-scheme: dark)").matches);
   root.classList.toggle("dark", dark);
   root.classList.toggle("text-large", p.largeText);
   root.classList.toggle("reduce-motion", p.reduceMotion);
@@ -103,7 +111,9 @@ function languageOf(choice: Preferences["language"]): string {
 /** Follows the system theme while "system" is chosen. Call once in the browser. */
 export function watchSystemTheme() {
   const media = window.matchMedia("(prefers-color-scheme: dark)");
-  const onChange = () => { if (getPreferences().theme === "system") applyPreferences(); };
+  const onChange = () => {
+    if (getPreferences().theme === "system") applyPreferences();
+  };
   media.addEventListener("change", onChange);
   return () => media.removeEventListener("change", onChange);
 }

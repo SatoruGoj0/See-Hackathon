@@ -2,7 +2,7 @@ import { createFileRoute, Link } from "@tanstack/react-router";
 import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { toast } from "sonner";
-import { Calendar, CalendarPlus, ExternalLink, Heart, MapPin, MessageCircle, PenLine, Send, Settings2, Sparkle, Trash2 } from "lucide-react";
+import { Calendar, CalendarPlus, ExternalLink, Heart, Languages, MapPin, MessageCircle, PenLine, Send, Settings2, Sparkle, Trash2 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle, DialogTrigger } from "@/components/ui/dialog";
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "@/components/ui/tooltip";
@@ -14,7 +14,7 @@ import { PersonAvatar } from "@/components/see/PersonAvatar";
 import { api } from "@/lib/api";
 import { FEED_SCOPES, feedMeetupsQuery, feedRecommendationsQuery, googleMapsUrl, initialsOf, postsQuery, resolveAuthor, toAuthors, type Authors, type FeedRecommendation, type FeedScope, type Mode, type Post, type TranslateLang } from "@/lib/see";
 import { useTranslatePreferences } from "@/lib/translate";
-import { LIMITS } from "../../../shared/validation";
+import { LIMITS, TRANSLATE_LANGS } from "../../../shared/validation";
 import { cn } from "@/lib/utils";
 import { formatWhen, timeAgo, useT } from "@/i18n";
 
@@ -35,7 +35,7 @@ type FeedTab = FeedScope | "meetups";
 function Feed() {
   const { t, lang } = useT();
   const { mode } = useMode();
-  const { preferredLang, autoTranslateFeed } = useTranslatePreferences();
+  const { preferredLang, setPreferredLang, autoTranslateFeed, setAutoTranslateFeed } = useTranslatePreferences();
   const qc = useQueryClient();
   const [tab, setTab] = useState<FeedTab>("in");
   // Meetups follow the Friendship / Collaboration switch, like the posts.
@@ -113,19 +113,58 @@ function Feed() {
               </Button>
             ))}
           </div>
-          <div className="flex shrink-0 items-center gap-1">
-            <div className="h-11 w-11">
-              {tab === "out" && (
-                <Tooltip>
-                  <TooltipTrigger asChild>
-                    <Button asChild variant="ghost" size="icon" className="h-11 w-11 rounded-[8px] text-muted-foreground">
-                      <Link to="/app/profile" aria-label={t("feed.outPrefs")}><Settings2 strokeWidth={1.5} /></Link>
-                    </Button>
-                  </TooltipTrigger>
-                  <TooltipContent>{t("feed.outPrefs")}</TooltipContent>
-                </Tooltip>
-              )}
+          <div className="flex shrink-0 items-center gap-1.5">
+            <div
+              role="group"
+              aria-label={t("translate.targetLabel")}
+              title={t("translate.targetLabel")}
+              className="inline-flex h-8 items-center gap-0.5 rounded-full border border-border bg-muted/45 p-0.5"
+            >
+              <Languages className="ml-1.5 mr-0.5 h-3.5 w-3.5 shrink-0 text-primary" strokeWidth={1.75} aria-hidden="true" />
+              {TRANSLATE_LANGS.map((code) => {
+                const active = preferredLang === code;
+                return (
+                  <button
+                    key={code}
+                    type="button"
+                    aria-pressed={active}
+                    onClick={() => setPreferredLang(code)}
+                    className={cn(
+                      "h-7 rounded-full px-2 text-[11px] font-semibold uppercase transition-colors",
+                      active
+                        ? "bg-background text-primary shadow-xs"
+                        : "text-muted-foreground hover:text-foreground",
+                    )}
+                  >
+                    {code}
+                  </button>
+                );
+              })}
             </div>
+            <button
+              type="button"
+              aria-pressed={autoTranslateFeed}
+              title={t("settings.autoFeed")}
+              onClick={() => setAutoTranslateFeed(!autoTranslateFeed)}
+              className={cn(
+                "inline-flex h-8 items-center rounded-full border px-2.5 text-[11px] font-semibold transition-colors",
+                autoTranslateFeed
+                  ? "border-primary/40 bg-tint text-primary"
+                  : "border-border bg-background text-muted-foreground hover:text-foreground",
+              )}
+            >
+              {t("translate.auto")}
+            </button>
+            {tab === "out" && (
+              <Tooltip>
+                <TooltipTrigger asChild>
+                  <Button asChild variant="ghost" size="icon" className="h-11 w-11 rounded-[8px] text-muted-foreground">
+                    <Link to="/app/profile" aria-label={t("feed.outPrefs")}><Settings2 strokeWidth={1.5} /></Link>
+                  </Button>
+                </TooltipTrigger>
+                <TooltipContent>{t("feed.outPrefs")}</TooltipContent>
+              </Tooltip>
+            )}
             {tab === "meetups" ? (
               <Button onClick={() => openHostModal(null)} className="h-11 rounded-[8px] px-3 sm:px-4">
                 <CalendarPlus strokeWidth={1.5} /><span>{t("feed.createMeetup")}</span>
