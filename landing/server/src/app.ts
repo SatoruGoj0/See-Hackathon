@@ -164,7 +164,7 @@ export function createApp(cfg: AppConfig) {
   // An id that isn't a valid uuid gets a 404 right away, before it reaches the database.
   app.use("*", async (c, next) => {
     const parts = c.req.path.split("/");
-    const i = parts.findIndex((p) => p === "posts" || p === "spaces" || p === "games" || p === "meetups");
+    const i = parts.findIndex((p) => p === "posts" || p === "spaces" || p === "games" || p === "meetups" || p === "users");
     const id = i >= 0 ? parts[i + 1] : undefined;
     if (id && id !== "ai-recommendations" && !UUID_RE.test(id)) return c.json({ error: "not found" }, 404);
     return next();
@@ -529,6 +529,12 @@ export function createApp(cfg: AppConfig) {
   }
 
   // ---------- Profile ----------
+  // Another member's public profile: name, photo, introduction, interests. Signed-in members only.
+  app.get("/users/:id", async (c) => {
+    const profile = await db.getPublicProfile(c.req.param("id"));
+    return profile ? c.json(profile) : notFound(c);
+  });
+
   app.get("/me", async (c) => {
     const [me, account] = await Promise.all([db.getUserById(uid(c)), db.getAccountInfo(uid(c))]);
     return me && account ? c.json({ ...me, ...account }) : c.json({ error: "unauthorized" }, 401);

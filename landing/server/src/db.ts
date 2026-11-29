@@ -24,6 +24,14 @@ export type AuthorRow = {
   is_persona: boolean;
 };
 
+export type PublicProfile = {
+  id: string;
+  display_name: string;
+  avatar_url: string | null;
+  bio: string | null;
+  interests: string[];
+};
+
 export type UserRecord = {
   id: string;
   email: string | null;
@@ -432,6 +440,23 @@ export function createDb(pool: pg.Pool) {
   }
 
   // ---------- Users & Profiles ----------
+  /**
+   * What other members may see about someone: name, photo, introduction and interests.
+   * Nothing else (no email, age, city, university or intentions).
+   */
+  async function getPublicProfile(userId: string): Promise<PublicProfile | null> {
+    const { rows } = await q(`SELECT id, display_name, avatar_url, bio, interests FROM users WHERE id = $1`, [userId]);
+    const row = rows[0];
+    if (!row) return null;
+    return {
+      id: row.id,
+      display_name: row.display_name,
+      avatar_url: row.avatar_url ?? null,
+      bio: row.bio?.trim() || null,
+      interests: normalizeInterests(row.interests),
+    };
+  }
+
   async function getUserById(userId: string): Promise<UserRecord | null> {
     const { rows } = await q(
       `SELECT id, email, display_name, avatar_url, bio, age, is_student, university,
@@ -1513,6 +1538,7 @@ export function createDb(pool: pg.Pool) {
   return {
     withTx,
     ping,
+    getPublicProfile,
     upsertGoogleUser,
     createPasswordUser,
     findUserByEmail,

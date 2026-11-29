@@ -36,6 +36,12 @@
   (`server/src/avatars.ts`), stores it in the `avatars` table and sets `users.avatar_url` to
   `/api/avatars/<id>?v=<version>`. Google sign-in never replaces an uploaded photo.
 
+## Public profiles
+- Tapping someone's photo or name (feed posts and comments, chat, People, games, meetup attendees)
+  opens their profile in a dialog (`src/components/see/ProfileViewer.tsx`, provider in `app.tsx`).
+- `GET /api/users/:id` (signed-in only) returns just `id, display_name, avatar_url, bio, interests`
+  (`getPublicProfile` in `db.ts`). Never add email, age, birth date, city, university or intentions to it.
+
 ## Settings and notifications
 - `/app/settings`. Device settings (theme, larger text, reduce motion, Enter sends, browser
   notifications on/off) are in localStorage (`src/lib/preferences.ts`); a script in `<head>` applies

@@ -11,6 +11,7 @@ import { InlineTranslator } from "@/components/see/InlineTranslator";
 import { MeetupCard } from "@/components/see/MeetupCard";
 import { useMode } from "@/components/see/mode";
 import { PersonAvatar } from "@/components/see/PersonAvatar";
+import { ProfileTrigger } from "@/components/see/ProfileViewer";
 import { api } from "@/lib/api";
 import { FEED_SCOPES, feedMeetupsQuery, feedRecommendationsQuery, googleMapsUrl, initialsOf, postsQuery, resolveAuthor, toAuthors, type Authors, type FeedRecommendation, type FeedScope, type Mode, type Post, type TranslateLang } from "@/lib/see";
 import { useTranslatePreferences } from "@/lib/translate";
@@ -350,9 +351,9 @@ function PostCard({
   return (
     <article className="py-6 sm:px-2">
       <div className="grid grid-cols-[auto_minmax(0,1fr)] items-center gap-3">
-        <PersonAvatar author={author} size={40} />
+        <ProfileTrigger userId={post.user_id} name={author.name}><PersonAvatar author={author} size={40} /></ProfileTrigger>
         <div className="min-w-0">
-          <p className="truncate font-semibold">{author.name}</p>
+          <ProfileTrigger userId={post.user_id} name={author.name} className="block max-w-full truncate rounded-md font-semibold hover:underline">{author.name}</ProfileTrigger>
           <p className="text-xs text-muted-foreground">{timeAgo(post.created_at, lang)}{author.isDemo && ` · ${t("feed.demoMember")}`}</p>
         </div>
       </div>
@@ -378,9 +379,9 @@ function PostCard({
             const a = resolveAuthor(authors, c.user_id);
             return (
               <div key={c.id} className="flex gap-2">
-                <PersonAvatar author={a} size={28} />
+                <ProfileTrigger userId={c.user_id} name={a.name} className="self-start"><PersonAvatar author={a} size={28} /></ProfileTrigger>
                 <div className="min-w-0 flex-1 break-words rounded-xl bg-muted px-3 py-2 text-sm">
-                  <span className="font-semibold">{a.name}</span> {c.body}
+                  <ProfileTrigger userId={c.user_id} name={a.name} className="inline rounded-md font-semibold hover:underline">{a.name}</ProfileTrigger> {c.body}
                   <InlineTranslator itemId={`comment:${c.id}`} text={c.body} targetLang={preferredLang} label={t("translate.button")} auto={autoTranslate} className="mt-1" />
                 </div>
               </div>

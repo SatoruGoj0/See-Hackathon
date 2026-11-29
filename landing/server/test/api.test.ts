@@ -750,6 +750,21 @@ describe("SEE API", { skip: !DB && "set TEST_DATABASE_URL to run API tests" }, (
     assert.equal((await guest.call(`/games/${asGuest.id}/vote`, { method: "POST", body: { choice: 0 } })).status, 400, "no votes after reveal");
   });
 
+  it("shows another member only their public profile", async () => {
+    const viewer = await user("Viewer", { intentions: ["friendship"] });
+    const target = await user("Nino", { intentions: ["collaboration"], bio: "Film photographer.", interests: ["film photography", "hiking"], city: "Tbilisi" });
+    const r = await viewer.call(`/users/${target.id}`);
+    assert.equal(r.status, 200);
+    assert.deepEqual(Object.keys(r.json).sort(), ["avatar_url", "bio", "display_name", "id", "interests"]);
+    assert.equal(r.json.display_name, "Nino");
+    assert.equal(r.json.bio, "Film photographer.");
+    assert.deepEqual(r.json.interests, ["film photography", "hiking"]);
+    assert.equal((await viewer.call(`/users/${randomUUID()}`)).status, 404);
+    assert.equal((await viewer.call("/users/not-an-id")).status, 404);
+    const anon = await app.request(`/api/users/${target.id}`);
+    assert.equal(anon.status, 401);
+  });
+
   it("answers 404, not 500, for malformed ids", async () => {
     const a = await user("Prober");
     assert.equal((await a.call("/spaces/not-a-uuid/messages")).status, 404);

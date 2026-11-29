@@ -336,6 +336,14 @@ export function demoApi(path: string, method: string, body: unknown): unknown {
 
   if (path === "/auth/logout") { endDemo(); return { ok: true }; }
   if (p === "/me" && method === "GET") return db.me;
+  if (parts[0] === "users" && parts[1] && !parts[2] && method === "GET") {
+    if (parts[1] === ME) {
+      const bio = typeof db.me["bio"] === "string" && db.me["bio"].trim() ? db.me["bio"].trim() : null;
+      return { id: ME, display_name: db.me["display_name"], avatar_url: db.me["avatar_url"] ?? null, bio, interests: db.me["interests"] ?? [] };
+    }
+    const persona = PERSONAS.find((x) => x.id === parts[1]) ?? fail(404, "not found");
+    return { id: persona.id, display_name: persona.name, avatar_url: null, bio: null, interests: [] };
+  }
   if (p === "/notifications" && method === "GET") return { spaces: [], total: 0 };
   if (p === "/me/notifications" && method === "PATCH") {
     Object.assign(db.me, must(parseNotificationSettings(body)));

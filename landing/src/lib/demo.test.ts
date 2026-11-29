@@ -12,6 +12,22 @@ function errorOf(fn: () => unknown) {
 describe("test account", () => {
   beforeEach(() => { window.localStorage.clear(); startDemo(); });
 
+  describe("public profiles", () => {
+    it("shows only name, photo, introduction and interests", () => {
+      call("/me", "PATCH", { bio: "Hi, I'm new here.", interests: ["hiking"], intentions: ["friendship"] });
+      const me = call("/me");
+      const mine = call(`/users/${me.id}`);
+      expect(Object.keys(mine).sort()).toEqual(["avatar_url", "bio", "display_name", "id", "interests"]);
+      expect(mine.bio).toBe("Hi, I'm new here.");
+      expect(mine.interests).toEqual(["hiking"]);
+
+      const space = call("/spaces").find(() => true) ?? call("/matching/request", "POST", { mode: "friendship" }).matchedSpaces[0];
+      const other = call(`/spaces/${space.id}`).memberIds.find((id: string) => id !== me.id);
+      expect(call(`/users/${other}`).display_name).toBeTruthy();
+      expect(errorOf(() => call("/users/00000000-0000-4000-8000-000000000000")).status).toBe(404);
+    });
+  });
+
   describe("profile photo", () => {
     it("saves a JPEG photo, shows it next to the user's posts, and removes it", () => {
       expect(call("/me/avatar", "POST", { data_url: PHOTO })).toEqual({ avatar_url: PHOTO });
