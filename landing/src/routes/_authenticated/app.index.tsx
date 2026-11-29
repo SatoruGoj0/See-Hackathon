@@ -11,9 +11,10 @@ import { MeetupCard } from "@/components/see/MeetupCard";
 import { useMode } from "@/components/see/mode";
 import { PersonAvatar } from "@/components/see/PersonAvatar";
 import { api } from "@/lib/api";
-import { FEED_SCOPES, FEED_SCOPE_LABEL, feedMeetupsQuery, feedRecommendationsQuery, googleMapsUrl, initialsOf, MODE_LABEL, postsQuery, resolveAuthor, timeAgo, toAuthors, type Authors, type FeedRecommendation, type FeedScope, type Mode, type Post } from "@/lib/see";
+import { FEED_SCOPES, feedMeetupsQuery, feedRecommendationsQuery, googleMapsUrl, initialsOf, postsQuery, resolveAuthor, toAuthors, type Authors, type FeedRecommendation, type FeedScope, type Mode, type Post } from "@/lib/see";
 import { LIMITS } from "../../../shared/validation";
 import { cn } from "@/lib/utils";
+import { formatWhen, timeAgo, useT } from "@/i18n";
 
 export const Route = createFileRoute("/_authenticated/app/")({
   head: () => ({ meta: [
@@ -30,6 +31,7 @@ export const Route = createFileRoute("/_authenticated/app/")({
 type FeedTab = FeedScope | "meetups";
 
 function Feed() {
+  const { t, lang } = useT();
   const { mode } = useMode();
   const qc = useQueryClient();
   const [tab, setTab] = useState<FeedTab>("in");
@@ -47,9 +49,9 @@ function Feed() {
     mutationFn: (meetupId: string) => api(`/meetups/${meetupId}/rsvp`, { method: "POST", body: { status: "going" } }),
     onSuccess: async () => {
       await qc.invalidateQueries({ queryKey: ["meetups"] });
-      toast.success("Seat reserved!");
+      toast.success(t("meetups.seatReserved"));
     },
-    onError: (e) => toast.error(e instanceof Error ? e.message : "Could not join seat"),
+    onError: (e) => toast.error(e instanceof Error ? e.message : t("meetups.joinFailed")),
   });
 
   const openHostModal = (prefill: MeetupPrefill | null = null) => {
@@ -79,18 +81,18 @@ function Feed() {
   }, [hasNextPage, isFetchingNextPage, fetchNextPage, tab]);
 
   const tabs: { key: FeedTab; label: string }[] = [
-    ...FEED_SCOPES.map((s) => ({ key: s, label: FEED_SCOPE_LABEL[s] })),
-    { key: "meetups", label: "IRL Meetups" },
+    ...FEED_SCOPES.map((s) => ({ key: s, label: t(`feed.scope.${s}`) })),
+    { key: "meetups", label: t("feed.meetupsTab") },
   ];
 
   return (
     <div>
       <h1 className="pb-3 font-sans text-xl font-semibold tracking-normal">
-        {tab === "meetups" ? `${MODE_LABEL[mode]} meetups · Tbilisi` : `${MODE_LABEL[mode]} feed`}
+        {t(tab === "meetups" ? "feed.meetupsTitle" : "feed.title", { mode: t(`mode.${mode}`) })}
       </h1>
       <TooltipProvider delayDuration={200}>
-        <div aria-label="Feed controls" className="sticky top-[var(--app-header-height)] z-30 -mx-4 flex h-16 items-center justify-between gap-1 border-b border-border bg-background/95 px-4 backdrop-blur-sm md:mx-0 md:px-0">
-          <div role="tablist" aria-label="Network" className="flex h-full min-w-0 items-center gap-1">
+        <div aria-label={t("feed.controls")} className="sticky top-[var(--app-header-height)] z-30 -mx-4 flex h-16 items-center justify-between gap-1 border-b border-border bg-background/95 px-4 backdrop-blur-sm md:mx-0 md:px-0">
+          <div role="tablist" aria-label={t("feed.network")} className="flex h-full min-w-0 items-center gap-1">
             {tabs.map((t, idx) => (
               <Button key={t.key} variant="ghost" role="tab" aria-selected={tab === t.key} tabIndex={tab === t.key ? 0 : -1} onClick={() => setTab(t.key)}
                 onKeyDown={(e) => {
@@ -114,16 +116,16 @@ function Feed() {
                 <Tooltip>
                   <TooltipTrigger asChild>
                     <Button asChild variant="ghost" size="icon" className="h-11 w-11 rounded-[8px] text-muted-foreground">
-                      <Link to="/app/profile" aria-label="Out network preferences"><Settings2 strokeWidth={1.5} /></Link>
+                      <Link to="/app/profile" aria-label={t("feed.outPrefs")}><Settings2 strokeWidth={1.5} /></Link>
                     </Button>
                   </TooltipTrigger>
-                  <TooltipContent>Out network preferences</TooltipContent>
+                  <TooltipContent>{t("feed.outPrefs")}</TooltipContent>
                 </Tooltip>
               )}
             </div>
             {tab === "meetups" ? (
               <Button onClick={() => openHostModal(null)} className="h-11 rounded-[8px] px-3 sm:px-4">
-                <CalendarPlus strokeWidth={1.5} /><span>+ Create Meetup</span>
+                <CalendarPlus strokeWidth={1.5} /><span>{t("feed.createMeetup")}</span>
               </Button>
             ) : (
               <Composer mode={mode} onPublished={() => { setTab("in"); requestAnimationFrame(() => window.scrollTo({ top: 0, behavior: "auto" })); }} />
@@ -133,11 +135,11 @@ function Feed() {
       </TooltipProvider>
 
       {tab === "meetups" ? (
-        <div role="tabpanel" aria-label="IRL Meetups" className="pt-4">
+        <div role="tabpanel" aria-label={t("feed.meetupsTab")} className="pt-4">
           {recommendations.data && recommendations.data.length > 0 && (
-            <section aria-label="Recommended for You by SEE Guide" className="mb-5 rounded-3xl border border-border bg-tint/45 p-4">
+            <section aria-label={t("feed.recommended")} className="mb-5 rounded-3xl border border-border bg-tint/45 p-4">
               <p className="flex items-center gap-1.5 text-xs font-semibold uppercase tracking-widest text-primary">
-                <Sparkle className="h-3.5 w-3.5" strokeWidth={1.75} /> Recommended for You by SEE Guide
+                <Sparkle className="h-3.5 w-3.5" strokeWidth={1.75} /> {t("feed.recommended")}
               </p>
               <div className="mt-3 grid gap-3 sm:grid-cols-2">
                 {recommendations.data.map((rec: FeedRecommendation) => (
@@ -145,10 +147,10 @@ function Feed() {
                     <div>
                       <div className="flex flex-wrap items-center gap-1.5">
                         <span className={cn("rounded-full px-2 py-0.5 text-[11px] font-semibold", rec.intention === "friendship" ? "bg-friend-tint text-friend" : "bg-collab-tint text-collab")}>
-                          {MODE_LABEL[rec.intention]}
+                          {t(`mode.${rec.intention}`)}
                         </span>
                         <span className="rounded-full bg-tint px-2 py-0.5 text-[11px] font-semibold text-primary">
-                          {rec.kind === "join_table" ? `${rec.seats_left ?? 1} seats left` : "Partner Event"}
+                          {rec.kind === "join_table" ? t("meetups.seatsLeft", { count: rec.seats_left ?? 1 }) : t("meetups.partnerEvent")}
                         </span>
                       </div>
                       <h3 className="mt-2 font-sans text-sm font-semibold">{rec.title}</h3>
@@ -158,7 +160,7 @@ function Feed() {
                       </p>
                       <p className="mt-0.5 flex items-center gap-1 text-xs text-muted-foreground">
                         <Calendar className="h-3.5 w-3.5 shrink-0" strokeWidth={1.75} />
-                        <span>{new Date(rec.starts_at).toLocaleString(undefined, { weekday: "short", month: "short", day: "numeric", hour: "2-digit", minute: "2-digit" })}</span>
+                        <span>{formatWhen(rec.starts_at, lang)}</span>
                       </p>
                       <p className="mt-1.5 text-xs text-muted-foreground">{rec.why_it_fits}</p>
                     </div>
@@ -170,7 +172,7 @@ function Feed() {
                           onClick={() => joinRecommended.mutate(rec.meetup_id!)}
                           className="h-8 rounded-full px-3.5 text-xs font-semibold"
                         >
-                          {joinRecommended.isPending ? "Joining…" : "Join Seat"}
+                          {joinRecommended.isPending ? t("meetups.joining") : t("meetups.joinSeat")}
                         </Button>
                       ) : (
                         <Button
@@ -191,7 +193,7 @@ function Feed() {
                           }
                           className="h-8 rounded-full px-3.5 text-xs font-semibold"
                         >
-                          Host a Table Here
+                          {t("meetups.hostHere")}
                         </Button>
                       )}
                       <a
@@ -200,7 +202,7 @@ function Feed() {
                         rel="noopener noreferrer"
                         className="inline-flex h-8 items-center gap-1 rounded-full border border-border px-2.5 text-xs font-semibold hover:bg-muted"
                       >
-                        <span>Maps</span>
+                        <span>{t("meetups.maps")}</span>
                         <ExternalLink className="h-3 w-3" strokeWidth={1.75} />
                       </a>
                     </div>
@@ -211,16 +213,16 @@ function Feed() {
           )}
 
           <div className="space-y-4">
-            {meetups.isPending && <p className="text-muted-foreground">Loading IRL meetups…</p>}
-            {meetups.isError && <p className="text-destructive">Couldn't load meetups.</p>}
+            {meetups.isPending && <p className="text-muted-foreground">{t("meetups.loading")}</p>}
+            {meetups.isError && <p className="text-destructive">{t("meetups.loadFailed")}</p>}
             {meetups.data?.items.map((m) => (
               <MeetupCard key={m.id} meetup={m} authors={meetups.data.authors} />
             ))}
             {meetups.isSuccess && meetups.data.items.length === 0 && (
               <div className="rounded-3xl border border-border bg-card p-6 text-center">
-                <p className="text-sm text-muted-foreground">No open IRL tables in Tbilisi right now.</p>
+                <p className="text-sm text-muted-foreground">{t("meetups.noneOpen")}</p>
                 <Button onClick={() => openHostModal(null)} className="mt-4 h-10 rounded-full px-5 text-sm font-semibold">
-                  + Create Meetup
+                  {t("feed.createMeetup")}
                 </Button>
               </div>
             )}
@@ -237,19 +239,19 @@ function Feed() {
         </div>
       ) : (
         <>
-          <div className="divide-y divide-border" role="tabpanel" aria-label={FEED_SCOPE_LABEL[scope]}>
-          {posts.isPending && <p className="text-muted-foreground">Loading posts…</p>}
-          {posts.isError && <p className="text-destructive">Couldn't load the feed.</p>}
+          <div className="divide-y divide-border" role="tabpanel" aria-label={t(`feed.scope.${scope}`)}>
+          {posts.isPending && <p className="text-muted-foreground">{t("feed.loadingPosts")}</p>}
+          {posts.isError && <p className="text-destructive">{t("feed.loadFailed")}</p>}
           {visible.map((p) => <PostCard key={p.id} post={p} authors={authors} mode={mode} />)}
           {!posts.isPending && !posts.isError && visible.length === 0 && (
-            <p className="py-8 text-sm text-muted-foreground">{scope === "in" ? "No posts from your Spaces yet. Say hello in a Space." : "Nothing outside your network yet. New people land here as they join."}</p>
+            <p className="py-8 text-sm text-muted-foreground">{scope === "in" ? t("feed.emptyIn") : t("feed.emptyOut")}</p>
           )}
           </div>
           <div ref={sentinel} />
           {hasNextPage && (
             <div className="flex justify-center py-6">
               <Button variant="ghost" onClick={() => void fetchNextPage()} disabled={isFetchingNextPage} className="h-11 rounded-[8px] px-5">
-                {isFetchingNextPage ? "Loading…" : "Load more"}
+                {isFetchingNextPage ? t("common.loading") : t("common.loadMore")}
               </Button>
             </div>
           )}
@@ -260,6 +262,7 @@ function Feed() {
 }
 
 function Composer({ mode, onPublished }: { mode: Mode; onPublished: () => void }) {
+  const { t } = useT();
   const qc = useQueryClient();
   const { me } = Route.useRouteContext();
   const [open, setOpen] = useState(false);
@@ -271,40 +274,40 @@ function Composer({ mode, onPublished }: { mode: Mode; onPublished: () => void }
       await qc.invalidateQueries({ queryKey: ["posts", mode] });
       setBody(""); setTag(""); setOpen(false); onPublished();
     },
-    onError: (e) => toast.error(e instanceof Error ? e.message : "Couldn't post"),
+    onError: (e) => toast.error(e instanceof Error ? e.message : t("feed.postFailed")),
   });
   return (
     <Dialog open={open} onOpenChange={setOpen}>
       <Tooltip>
         <TooltipTrigger asChild>
           <DialogTrigger asChild>
-            <Button aria-label="New post" className="h-11 w-11 rounded-[8px] px-0 sm:w-auto sm:px-4">
-              <PenLine strokeWidth={1.5} /><span className="hidden sm:inline">New post</span>
+            <Button aria-label={t("feed.newPost")} className="h-11 w-11 rounded-[8px] px-0 sm:w-auto sm:px-4">
+              <PenLine strokeWidth={1.5} /><span className="hidden sm:inline">{t("feed.newPost")}</span>
             </Button>
           </DialogTrigger>
         </TooltipTrigger>
-        <TooltipContent>New post</TooltipContent>
+        <TooltipContent>{t("feed.newPost")}</TooltipContent>
       </Tooltip>
       <DialogContent className={cn("max-h-[calc(100dvh-2rem)] w-[calc(100%-2rem)] overflow-y-auto rounded-[8px] bg-card p-5 sm:rounded-[8px] sm:p-6", mode === "friendship" ? "theme-friendship" : "theme-collaboration")}>
         <DialogHeader className="text-left">
-          <DialogTitle className="font-sans tracking-normal">New post</DialogTitle>
-          <DialogDescription>{MODE_LABEL[mode]} feed</DialogDescription>
+          <DialogTitle className="font-sans tracking-normal">{t("feed.newPost")}</DialogTitle>
+          <DialogDescription>{t("feed.title", { mode: t(`mode.${mode}`) })}</DialogDescription>
         </DialogHeader>
         <div className="flex items-center gap-3">
           <PersonAvatar author={{ id: me.id, name: me.display_name, initials: initialsOf(me.display_name), avatarUrl: me.avatar_url, hue: 30, isDemo: false }} size={36} />
           <p className="min-w-0 truncate text-sm font-semibold">{me.display_name}</p>
         </div>
         <form onSubmit={(e) => { e.preventDefault(); if (body.trim() && !m.isPending) m.mutate(); }}>
-          <label htmlFor="composer" className="sr-only">New post</label>
+          <label htmlFor="composer" className="sr-only">{t("feed.newPost")}</label>
           <textarea id="composer" maxLength={LIMITS.postBody} value={body} onChange={(e) => setBody(e.target.value)} rows={5}
-            placeholder={mode === "friendship" ? "What's on your mind?" : "What are you working on?"}
+            placeholder={mode === "friendship" ? t("feed.placeholderFriend") : t("feed.placeholderCollab")}
             className="w-full resize-none bg-transparent py-2 text-base leading-relaxed outline-hidden placeholder:text-muted-foreground" />
-          <label htmlFor="post-topic" className="block text-xs font-medium text-muted-foreground">Topic (optional)</label>
+          <label htmlFor="post-topic" className="block text-xs font-medium text-muted-foreground">{t("feed.topic")}</label>
           <input id="post-topic" value={tag} onChange={(e) => setTag(e.target.value.slice(0, LIMITS.postTag))} maxLength={LIMITS.postTag}
             className="mt-2 h-11 w-full rounded-[8px] border border-input bg-background px-3 text-sm outline-hidden placeholder:text-muted-foreground focus:ring-2 focus:ring-ring" />
           <div className="mt-5 flex justify-end border-t border-border pt-4">
             <Button type="submit" disabled={!body.trim() || m.isPending} className="h-11 rounded-[8px] px-5">
-              <Send strokeWidth={1.5} /> {m.isPending ? "Posting…" : "Post"}
+              <Send strokeWidth={1.5} /> {m.isPending ? t("feed.posting") : t("feed.post")}
             </Button>
           </div>
         </form>
@@ -314,6 +317,7 @@ function Composer({ mode, onPublished }: { mode: Mode; onPublished: () => void }
 }
 
 function PostCard({ post, authors, mode }: { post: Post; authors: Authors; mode: Mode }) {
+  const { t, lang } = useT();
   const { me } = Route.useRouteContext();
   const qc = useQueryClient();
   const [open, setOpen] = useState(false);
@@ -332,20 +336,20 @@ function PostCard({ post, authors, mode }: { post: Post; authors: Authors; mode:
         <PersonAvatar author={author} size={40} />
         <div className="min-w-0">
           <p className="truncate font-semibold">{author.name}</p>
-          <p className="text-xs text-muted-foreground">{timeAgo(post.created_at)}{author.isDemo && " · demo member"}</p>
+          <p className="text-xs text-muted-foreground">{timeAgo(post.created_at, lang)}{author.isDemo && ` · ${t("feed.demoMember")}`}</p>
         </div>
       </div>
       {post.tag && <p className="mt-3 break-words text-xs font-medium text-primary">{post.tag}</p>}
       <p className="mt-3 whitespace-pre-wrap break-words text-[15px] leading-relaxed">{post.body}</p>
       <div className="mt-2 flex items-center gap-1 text-sm text-muted-foreground">
-        <Button variant="ghost" onClick={() => like.mutate()} aria-label={post.liked ? "Unlike post" : "Like post"} aria-pressed={post.liked} className={cn("h-11 gap-1.5 rounded-[8px] px-3 text-muted-foreground", post.liked && "text-primary")}>
+        <Button variant="ghost" onClick={() => like.mutate()} aria-label={post.liked ? t("feed.unlike") : t("feed.like")} aria-pressed={post.liked} className={cn("h-11 gap-1.5 rounded-[8px] px-3 text-muted-foreground", post.liked && "text-primary")}>
           <Heart className={cn("h-4 w-4", post.liked && "fill-current")} strokeWidth={1.5} /> {post.like_count}
         </Button>
-        <Button variant="ghost" aria-label="Comments" aria-expanded={open} onClick={() => setOpen(!open)} className="h-11 gap-1.5 rounded-[8px] px-3 text-muted-foreground">
+        <Button variant="ghost" aria-label={t("feed.comments")} aria-expanded={open} onClick={() => setOpen(!open)} className="h-11 gap-1.5 rounded-[8px] px-3 text-muted-foreground">
           <MessageCircle className="h-4 w-4" strokeWidth={1.5} /> {post.comments.length}
         </Button>
         {post.user_id === me.id && (
-          <Button variant="ghost" size="icon" onClick={() => del.mutate()} aria-label="Delete post" className="ml-auto h-11 w-11 rounded-[8px] text-muted-foreground">
+          <Button variant="ghost" size="icon" onClick={() => del.mutate()} aria-label={t("feed.deletePost")} className="ml-auto h-11 w-11 rounded-[8px] text-muted-foreground">
             <Trash2 className="h-4 w-4" strokeWidth={1.5} />
           </Button>
         )}
@@ -362,9 +366,9 @@ function PostCard({ post, authors, mode }: { post: Post; authors: Authors; mode:
             );
           })}
           <form onSubmit={(e) => { e.preventDefault(); if (comment.trim()) send.mutate(); }} className="flex gap-2">
-            <input value={comment} onChange={(e) => setComment(e.target.value)} maxLength={LIMITS.comment} placeholder="Write a comment" aria-label="Write a comment"
+            <input value={comment} onChange={(e) => setComment(e.target.value)} maxLength={LIMITS.comment} placeholder={t("feed.writeComment")} aria-label={t("feed.writeComment")}
               className="h-11 min-w-0 flex-1 rounded-[8px] border border-input bg-background px-3 text-sm outline-hidden focus:border-accent" />
-            <Button type="submit" disabled={!comment.trim() || send.isPending} className="h-11 rounded-[8px] px-4">Reply</Button>
+            <Button type="submit" disabled={!comment.trim() || send.isPending} className="h-11 rounded-[8px] px-4">{t("feed.reply")}</Button>
           </form>
         </div>
       )}

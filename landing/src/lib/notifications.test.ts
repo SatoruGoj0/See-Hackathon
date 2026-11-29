@@ -60,4 +60,14 @@ describe("browser notifications", () => {
     const now = [space({ unread: 0, last_id: "m9" })];
     expect(pickNotifications(seenFrom([space({ last_id: "m1" })]), now, ALL_ON, null)).toEqual([]);
   });
+
+  it("writes the texts in the chosen language", () => {
+    const before = seenFrom([space()]);
+    const joined = [space(), space({ space_id: "s2", name: "Build Club" })];
+    expect(pickNotifications(before, joined, ALL_ON, null, "ru")).toEqual([
+      { spaceId: "s2", title: "Ты в новом Space: Build Club", body: "Поздоровайся с группой." },
+    ]);
+    const meetup = [space({ unread: 1, last_id: "m2", last_kind: "meetup", last_body: "Coffee", last_author: "Nino" })];
+    expect(pickNotifications(before, meetup, ALL_ON, null, "ka")[0]?.body).toBe("Nino გეგმავს შეხვედრას");
+  });
 });

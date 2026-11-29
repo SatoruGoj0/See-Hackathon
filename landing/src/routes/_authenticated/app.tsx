@@ -8,8 +8,9 @@ import { ModeProvider, useMode } from "@/components/see/mode";
 import { PersonAvatar } from "@/components/see/PersonAvatar";
 import { VerifyEmailBanner } from "@/components/see/VerifyEmailBanner";
 import { api } from "@/lib/api";
-import { initialsOf, MODE_LABEL, type Mode } from "@/lib/see";
+import { initialsOf, type Mode } from "@/lib/see";
 import { cn } from "@/lib/utils";
+import { useT } from "@/i18n";
 
 export const Route = createFileRoute("/_authenticated/app")({
   beforeLoad: ({ context }) => {
@@ -43,6 +44,7 @@ function Shell() {
   const qc = useQueryClient();
   const navigate = useNavigate();
   const { total: unreadTotal } = useNotifications(me);
+  const { t } = useT();
 
   async function signOut() {
     await qc.cancelQueries();
@@ -52,26 +54,26 @@ function Shell() {
   }
 
   const nav = [
-    { to: "/app", label: "Feed", icon: Newspaper, exact: true },
-    { to: "/app/spaces", label: "Spaces", icon: MessagesSquare, exact: false },
-    { to: "/app/profile", label: "Profile", icon: UserRound, exact: false },
-    { to: "/app/settings", label: "Settings", icon: Settings, exact: false },
+    { to: "/app", label: t("nav.feed"), icon: Newspaper, exact: true },
+    { to: "/app/spaces", label: t("nav.spaces"), icon: MessagesSquare, exact: false },
+    { to: "/app/profile", label: t("nav.profile"), icon: UserRound, exact: false },
+    { to: "/app/settings", label: t("nav.settings"), icon: Settings, exact: false },
   ] as const;
 
   return (
     <div className={cn("min-h-screen bg-background transition-colors duration-200", onFeed && (mode === "friendship" ? "theme-friendship" : "theme-collaboration"))}>
       <header className="sticky top-0 z-40 h-[var(--app-header-height)] border-b border-border bg-background/95 backdrop-blur-sm">
         <div className="mx-auto grid h-full max-w-6xl grid-cols-[auto_minmax(0,1fr)_auto] items-center gap-4 px-4 py-3">
-          <Link to="/app" aria-label="SEE feed" className="inline-flex text-brand"><Logo className="h-8" title="SEE" /></Link>
+          <Link to="/app" aria-label={t("nav.seeFeed")} className="inline-flex text-brand"><Logo className="h-8" title="SEE" /></Link>
           <div className="flex justify-center">
             {onFeed && available.length > 1 && (
-              <div role="radiogroup" aria-label="Mode" className="inline-flex rounded-full bg-muted p-1">
+              <div role="radiogroup" aria-label={t("nav.mode")} className="inline-flex rounded-full bg-muted p-1">
                 {available.map((m) => (
                   <button key={m} role="radio" aria-checked={mode === m} onClick={() => setMode(m)}
                     className={cn("inline-flex h-9 items-center gap-1.5 rounded-full px-3 text-sm font-semibold transition-colors sm:px-4",
                       mode === m ? (m === "friendship" ? "bg-friend text-primary-foreground" : "bg-collab text-primary-foreground") : "text-muted-foreground")}>
                     {m === "friendship" ? <HeartHandshake className="h-4 w-4" strokeWidth={1.5} /> : <Lightbulb className="h-4 w-4" strokeWidth={1.5} />}
-                    <span className="hidden sm:inline">{MODE_LABEL[m]}</span>
+                    <span className="hidden sm:inline">{t(`mode.${m}`)}</span>
                   </button>
                 ))}
               </div>
@@ -79,7 +81,7 @@ function Shell() {
           </div>
           <div className="flex items-center gap-2">
             <PersonAvatar size={32} author={{ id: me.id, name: me.display_name, initials: initialsOf(me.display_name), avatarUrl: me.avatar_url, hue: 30, isDemo: false }} />
-            <button onClick={signOut} aria-label="Sign out" className="inline-flex h-11 w-11 items-center justify-center rounded-full hover:bg-muted">
+            <button onClick={signOut} aria-label={t("nav.signOut")} className="inline-flex h-11 w-11 items-center justify-center rounded-full hover:bg-muted">
               <LogOut className="h-5 w-5" strokeWidth={1.5} />
             </button>
           </div>
@@ -121,10 +123,11 @@ function Shell() {
 }
 
 function UnreadBadge({ count, className }: { count: number; className?: string }) {
+  const { t } = useT();
   if (count <= 0) return null;
   return (
     <span className={cn("inline-flex h-5 min-w-5 items-center justify-center rounded-full bg-primary px-1.5 text-[11px] font-semibold leading-none text-primary-foreground", className)}>
-      <span className="sr-only">Unread messages: </span>{count > 99 ? "99+" : count}
+      <span className="sr-only">{t("nav.unread")} </span>{count > 99 ? "99+" : count}
     </span>
   );
 }

@@ -24,6 +24,8 @@
 - Minimum age is 16: `parseBirthDate` in `shared/validation.ts` and a trigger in the database.
   The trigger also keeps `users.age` in step with `birth_date` for the matching engine.
 - Who may read or change what (feeds, Spaces, games, meetups) is checked in `server/src/app.ts`.
+- The Spaces page lists every Space you're in, Friendship and Collaboration together; "Find a match"
+  asks for both of your intentions.
 - Spaces come from the matching engine: after onboarding the API asks it for a match, and the engine
   can create Spaces or add members later through `/api/internal`. A member's intro is posted when
   they're added. There are no demo Spaces.
@@ -83,6 +85,19 @@
 - Friendship uses Merino / Rock Blue / Venice Blue (`.theme-friendship`), Collaboration uses
   Cornsilk / Olive Leaf / Black Forest (`.theme-collaboration`), both in `src/styles.css`.
 - The app header and the sticky feed toolbar share `--app-header-height`.
+
+## Languages
+- The app is in English, Georgian and Russian. Texts are in `src/i18n/en.ts` (the source),
+  `ka.ts` and `ru.ts`; components use `const { t, lang } = useT()` from `@/i18n`.
+- Add a text to all three files with the same key and the same `{placeholders}`; TypeScript and
+  `src/i18n/i18n.test.ts` fail when one is missing. Plurals use `key_one/_few/_many/_other`
+  (Russian needs all four) and are called without the suffix: `t("spaces.members", { count })`.
+- Dates and "5 min ago" go through `formatWhen` / `timeAgo` from `@/i18n` with `lang`.
+- The language is a device setting (`language` in `src/lib/preferences.ts`, "auto" follows the
+  browser), chosen in Settings or with the switcher on the landing and sign-in pages. It sets `<html lang>`.
+- SEE Guide topics, encouragement and Would You Rather pairs are per language in `src/lib/seeguide.ts`.
+- Still English only: server error messages, emails, AI meetup ideas and page titles in `head()`.
+- Georgian text uses Noto Sans Georgian (Rubik has no Georgian letters).
 
 ## Tests
 - `bun run test` for the web app (vitest + jsdom), `cd server && npm test` for the API and shared rules

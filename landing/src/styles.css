@@ -66,10 +66,11 @@
   --color-friend-tint: var(--friend-tint);
   --color-collab: var(--collab);
   --color-collab-tint: var(--collab-tint);
-  /* One font everywhere: Rubik, its rounded corners echo the logo. */
-  --font-sans: "Rubik", ui-rounded, system-ui, sans-serif;
-  --font-display: "Rubik", ui-rounded, system-ui, sans-serif;
-  --font-brand: "Rubik", ui-rounded, system-ui, sans-serif;
+  /* One font everywhere: Rubik, its rounded corners echo the logo. Rubik has no Georgian letters,
+     so Georgian text uses Noto Sans Georgian. */
+  --font-sans: "Rubik", "Noto Sans Georgian", ui-rounded, system-ui, sans-serif;
+  --font-display: "Rubik", "Noto Sans Georgian", ui-rounded, system-ui, sans-serif;
+  --font-brand: "Rubik", "Noto Sans Georgian", ui-rounded, system-ui, sans-serif;
   --shadow-soft: var(--shadow-soft);
   --color-chart-1: var(--chart-1);
   --color-chart-2: var(--chart-2);

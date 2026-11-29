@@ -4,6 +4,7 @@ import { useQuery } from "@tanstack/react-query";
 import { useRouter } from "@tanstack/react-router";
 import { useEffect, useRef } from "react";
 import { usePreferences } from "./preferences";
+import { resolveLang } from "../i18n";
 import { pickNotifications, seenFrom, type Seen } from "./notifications";
 import { meQuery, notificationsQuery, type Me } from "./see";
 
@@ -27,7 +28,7 @@ export function useNotifications(signedIn: Me) {
     if (!allowed) return;
     const path = router.state.location.pathname;
     const watching = !document.hidden && path.startsWith("/app/spaces/") ? path.slice("/app/spaces/".length) : null;
-    for (const n of pickNotifications(before, spaces, me, watching)) {
+    for (const n of pickNotifications(before, spaces, me, watching, resolveLang(prefs.language))) {
       const shown = new Notification(n.title, { body: n.body, tag: n.spaceId, icon: "/apple-touch-icon.png" });
       shown.onclick = () => {
         window.focus();
@@ -35,7 +36,7 @@ export function useNotifications(signedIn: Me) {
         shown.close();
       };
     }
-  }, [query.data, prefs.browserNotifications, me, router]);
+  }, [query.data, prefs.browserNotifications, prefs.language, me, router]);
 
   const unread = new Map((query.data?.spaces ?? []).map((s) => [s.space_id, s.unread]));
   return { total: query.data?.total ?? 0, unread };

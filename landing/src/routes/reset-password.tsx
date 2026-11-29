@@ -5,6 +5,7 @@ import { Wordmark } from "@/components/see/Wordmark";
 import { api } from "@/lib/api";
 import { endDemo } from "@/lib/demo";
 import { LIMITS } from "../../shared/validation";
+import { useT } from "@/i18n";
 
 export const Route = createFileRoute("/reset-password")({
   validateSearch: (s: Record<string, unknown>): { token?: string } => (typeof s["token"] === "string" ? { token: s["token"] } : {}),
@@ -13,6 +14,7 @@ export const Route = createFileRoute("/reset-password")({
 });
 
 function ResetPassword() {
+  const { t } = useT();
   const { token: fromUrl } = Route.useSearch();
   const navigate = useNavigate();
   const qc = useQueryClient();
@@ -34,7 +36,7 @@ function ResetPassword() {
       qc.clear();
       await navigate({ to: res.onboarded ? "/app" : "/onboarding" });
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Something went wrong. Try again.");
+      setError(err instanceof Error ? err.message : t("common.error"));
       setPending(false);
     }
   }
@@ -43,19 +45,19 @@ function ResetPassword() {
     <div className="flex min-h-screen flex-col bg-background px-6 py-6">
       <Wordmark />
       <div className="mx-auto flex w-full max-w-md flex-1 flex-col justify-center">
-        <h1 className="text-3xl font-semibold">Set a new password</h1>
+        <h1 className="text-3xl font-semibold">{t("resetPage.title")}</h1>
         {!token ? (
-          <p className="mt-3 text-muted-foreground">This page needs the link from the email. <Link to="/auth" className="underline">Back to sign in</Link></p>
+          <p className="mt-3 text-muted-foreground">{t("resetPage.needsLink")} <Link to="/auth" className="underline">{t("auth.backToSignIn")}</Link></p>
         ) : (
           <form onSubmit={(e) => void submit(e)} className="mt-8 space-y-3">
-            <label htmlFor="new-password" className="text-sm font-semibold">New password</label>
+            <label htmlFor="new-password" className="text-sm font-semibold">{t("resetPage.newPassword")}</label>
             <input id="new-password" type="password" autoComplete="new-password" required minLength={LIMITS.passwordMin} maxLength={LIMITS.passwordMax}
               aria-describedby="new-password-hint" value={password} onChange={(e) => setPassword(e.target.value)}
               className="h-12 w-full rounded-2xl border border-input bg-card px-4 text-base outline-hidden focus:border-accent" />
-            <p id="new-password-hint" className="text-xs text-muted-foreground">At least {LIMITS.passwordMin} characters. You'll be signed out on other devices.</p>
+            <p id="new-password-hint" className="text-xs text-muted-foreground">{t("resetPage.hint", { n: LIMITS.passwordMin })}</p>
             {error && <p role="alert" className="text-sm text-destructive">{error}</p>}
             <button type="submit" disabled={pending} className="h-12 w-full rounded-full bg-primary font-semibold text-primary-foreground disabled:opacity-60">
-              {pending ? "Saving…" : "Save password"}
+              {pending ? t("common.saving") : t("resetPage.save")}
             </button>
           </form>
         )}
