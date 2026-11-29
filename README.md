@@ -53,7 +53,7 @@ See-Hackathon/
 
 ## Core Product Features
 
-1. **2–6 Person Micro-Group Matching (`see-matching-engine-/` & `landing/server/`):**
+1. **4–6 Person Micro-Group Matching (`see-matching-engine-/` & `landing/server/`):**
    - Forms balanced Spaces for **`friendship`** (social energy + cultural mix) and **`collaboration`** (complementary roles: `tech`, `product`, `design`, `business`, `creative`).
    - Configurable minimum group size (`MATCHING_MIN_GROUP_SIZE=2` for agile matching/demos, `4–6` for full cohorts).
    - Enforces two-sided fairness, an anti-"fifth-wheel" `MinEdge` floor, stranding protection (`4+4` instead of `6+2`), 30-day co-participant cooldowns, and online learning from real-world check-ins.
@@ -110,7 +110,7 @@ docker compose up -d --build
 
 ### 2. Dedicated Real-Time Chat Engine (`see-chat-engine/`)
 
-Standalone Python 3.12+ real-time group chat service serving matched Spaces (`2–6` members) over **HTTPS** and **WSS** behind Nginx (`nginx :443 -> uvicorn 127.0.0.1:8002`), backed by the shared PostgreSQL DB as role `see_chat`.
+Standalone Python 3.12+ real-time group chat service serving matched Spaces (`4–6` members) over **HTTPS** and **WSS** behind Nginx (`nginx :443 -> uvicorn 127.0.0.1:8002`), backed by the shared PostgreSQL DB as role `see_chat`.
 
 #### Architecture & Modules (`see-chat-engine/src/see_chat/`)
 - `main.py` — FastAPI app factory, `see-chat` CLI entrypoint, lifespan initialization for DB, JWT authenticator, `MessageCipher`, connection manager, and background AI worker
