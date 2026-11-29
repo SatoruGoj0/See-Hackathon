@@ -6,6 +6,7 @@ import { HeartHandshake, Lightbulb, LogOut, MessagesSquare, Newspaper, Settings,
 import { useNotifications } from "@/lib/use-notifications";
 import { ModeProvider, useMode } from "@/components/see/mode";
 import { PersonAvatar } from "@/components/see/PersonAvatar";
+import { ProfileViewerProvider } from "@/components/see/ProfileViewer";
 import { VerifyEmailBanner } from "@/components/see/VerifyEmailBanner";
 import { api } from "@/lib/api";
 import { initialsOf, type Mode } from "@/lib/see";
@@ -61,6 +62,7 @@ function Shell() {
   ] as const;
 
   return (
+    <ProfileViewerProvider meId={me.id}>
     <div className={cn("min-h-screen bg-background transition-colors duration-200", onFeed && (mode === "friendship" ? "theme-friendship" : "theme-collaboration"))}>
       <header className="sticky top-0 z-40 h-[var(--app-header-height)] border-b border-border bg-background/95 backdrop-blur-sm">
         <div className="mx-auto grid h-full max-w-6xl grid-cols-[auto_minmax(0,1fr)_auto] items-center gap-4 px-4 py-3">
@@ -122,6 +124,7 @@ function Shell() {
         </ul>
       </nav>
     </div>
+    </ProfileViewerProvider>
   );
 }
 

@@ -203,6 +203,15 @@ export const notificationsQuery = () =>
 
 export const mySpacesQuery = () => queryOptions({ queryKey: ["my-spaces"], queryFn: () => api<Space[]>("/spaces") });
 
+/** What other members can see about someone (GET /users/:id). */
+export type PublicProfile = { id: string; display_name: string; avatar_url: string | null; bio: string | null; interests: string[] };
+export const publicProfileQuery = (id: string) =>
+  queryOptions({
+    queryKey: ["public-profile", id],
+    queryFn: () => api<PublicProfile>(`/users/${id}`),
+    staleTime: 60_000,
+  });
+
 export const spaceQuery = (id: string) =>
   queryOptions({
     queryKey: ["space", id],

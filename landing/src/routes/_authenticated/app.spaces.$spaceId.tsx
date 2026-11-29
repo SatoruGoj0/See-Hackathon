@@ -12,6 +12,7 @@ import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigge
 import { CreateMeetupDialog, type MeetupPrefill } from "@/components/see/CreateMeetupDialog";
 import { MeetupCard } from "@/components/see/MeetupCard";
 import { PersonAvatar } from "@/components/see/PersonAvatar";
+import { ProfileTrigger } from "@/components/see/ProfileViewer";
 import { SeeGuideMeetupSuggestions } from "@/components/see/SeeGuideMeetupSuggestions";
 import { SpaceTour } from "@/components/see/SpaceTour";
 import { api } from "@/lib/api";
@@ -423,11 +424,11 @@ function Chat({ spaceId, onPlanMeetup, onOpenMeetups }: { spaceId: string; onPla
           const grouped = prev && prev.user_id === m.user_id && (prev.kind === "text" || prev.kind === "intro");
           return (
             <div key={m.id} className={cn("animate-msg flex items-end gap-2", mine && "flex-row-reverse", grouped && "-mt-1.5")}>
-              {mine ? null : grouped ? <span className="w-7 shrink-0" /> : <PersonAvatar author={a} size={28} />}
+              {mine ? null : grouped ? <span className="w-7 shrink-0" /> : <ProfileTrigger userId={m.user_id} name={a.name}><PersonAvatar author={a} size={28} /></ProfileTrigger>}
               <div className={cn("flex max-w-[80%] min-w-0 flex-col", mine ? "items-end" : "items-start")}>
                 {!grouped && (
                   <p className="mb-0.5 px-1 text-xs text-muted-foreground">
-                    {!mine && <span className="font-semibold">{a.name} · </span>}{timeAgo(m.created_at, lang)}{m.kind === "intro" && ` · ${t("chat.intro")}`}
+                    {!mine && <><ProfileTrigger userId={m.user_id} name={a.name} className="inline rounded-md font-semibold hover:underline">{a.name}</ProfileTrigger> · </>}{timeAgo(m.created_at, lang)}{m.kind === "intro" && ` · ${t("chat.intro")}`}
                   </p>
                 )}
                 <div className={cn("rounded-2xl px-3.5 py-2 text-sm leading-relaxed",
@@ -585,9 +586,11 @@ function PeopleTab({ members }: { members: Author[] }) {
   return (
     <ul className="space-y-1">
       {members.map((m) => (
-        <li key={m.id} className="flex items-center gap-3 rounded-2xl px-2 py-2">
-          <PersonAvatar author={m} size={40} />
-          <span className="min-w-0 truncate font-medium">{m.id === me.id ? t("people.you", { name: m.name }) : m.name}</span>
+        <li key={m.id}>
+          <ProfileTrigger userId={m.id} name={m.name} className="flex w-full items-center gap-3 rounded-2xl px-2 py-2 hover:bg-muted">
+            <PersonAvatar author={m} size={40} />
+            <span className="min-w-0 truncate font-medium">{m.id === me.id ? t("people.you", { name: m.name }) : m.name}</span>
+          </ProfileTrigger>
         </li>
       ))}
     </ul>
@@ -669,7 +672,7 @@ function GameCard({ game, spaceId, authors }: { game: Game; spaceId: string; aut
   return (
     <div className="rounded-3xl border border-border bg-card p-5">
       <div className="flex items-center gap-2">
-        <PersonAvatar author={author} size={28} />
+        <ProfileTrigger userId={game.user_id} name={author.name}><PersonAvatar author={author} size={28} /></ProfileTrigger>
         <p className="min-w-0 truncate text-sm"><span className="font-semibold">{mine ? t("common.you") : author.name}</span> · {isTT ? t("games.tt") : t("games.wyr")}</p>
       </div>
       <p className="mt-3 text-sm text-muted-foreground">{isTT ? (game.revealed ? t("games.revealed") : mine ? t("games.waiting") : t("games.whichLie")) : t("games.pickOne")}</p>

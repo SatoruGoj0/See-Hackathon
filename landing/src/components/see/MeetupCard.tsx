@@ -4,6 +4,7 @@ import { Calendar, CheckCircle2, ExternalLink, MapPin, Users } from "lucide-reac
 import { toast } from "sonner";
 import { InlineTranslator } from "@/components/see/InlineTranslator";
 import { PersonAvatar } from "@/components/see/PersonAvatar";
+import { ProfileTrigger } from "@/components/see/ProfileViewer";
 import { Button } from "@/components/ui/button";
 import { api } from "@/lib/api";
 import { googleMapsUrl, resolveAuthor, type Authors, type Meetup } from "@/lib/see";
@@ -142,14 +143,14 @@ export function MeetupCard({
       <div className="mt-3 flex flex-wrap items-center justify-between gap-3">
         <div className="flex items-center gap-2">
           <div className="flex -space-x-2">
-            {meetup.attendees.slice(0, 6).map((a) => (
-              <PersonAvatar
-                key={a.user_id}
-                author={resolveAuthor(authors, a.user_id)}
-                size={28}
-                className="border-2 border-card"
-              />
-            ))}
+            {meetup.attendees.slice(0, 6).map((a) => {
+              const person = resolveAuthor(authors, a.user_id);
+              return (
+                <ProfileTrigger key={a.user_id} userId={a.user_id} name={person.name}>
+                  <PersonAvatar author={person} size={28} className="border-2 border-card" />
+                </ProfileTrigger>
+              );
+            })}
           </div>
           {isCheckedIn && (
             <span className="inline-flex items-center gap-1 rounded-full bg-tint px-2.5 py-0.5 text-xs font-semibold text-primary">
