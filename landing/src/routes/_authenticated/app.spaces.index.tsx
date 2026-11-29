@@ -78,7 +78,7 @@ function Spaces() {
       </div>
 
       {queued && (
-        <div role="status" className="mt-5 flex flex-col justify-between gap-4 rounded-3xl border border-border bg-card p-5 sm:flex-row sm:items-center">
+        <div role="status" className="animate-enter mt-5 flex flex-col justify-between gap-4 rounded-3xl border border-border bg-card p-5 sm:flex-row sm:items-center">
           <div>
             <p className="text-sm font-semibold">{t("spaces.poolTitle")}</p>
             <p className="mt-0.5 text-sm text-muted-foreground">{t("spaces.poolText")}</p>
@@ -107,7 +107,7 @@ function Spaces() {
       )}
 
       {hasSpaces && (
-        <div className="mt-6 grid gap-4 sm:grid-cols-2">
+        <div className="stagger mt-6 grid gap-4 sm:grid-cols-2">
           {spaces.data.map((s) => (
             <Link key={s.id} to="/app/spaces/$spaceId" params={{ spaceId: s.id }}
               className={cn("group rounded-3xl p-6 transition-transform duration-200 hover:-translate-y-0.5", s.mode === "friendship" ? "bg-friend-tint" : "bg-collab-tint")}>
@@ -120,7 +120,7 @@ function Spaces() {
               <div className="mt-5 flex items-center justify-between gap-3">
                 <p className="text-sm font-semibold">{t("spaces.members", { count: s.member_count ?? 1 })}</p>
                 {unreadIn(s.id) > 0 && (
-                  <span className="rounded-full bg-primary px-2.5 py-0.5 text-xs font-semibold text-primary-foreground">{t("spaces.new", { count: unreadIn(s.id) })}</span>
+                  <span key={unreadIn(s.id)} className="animate-pop rounded-full bg-primary px-2.5 py-0.5 text-xs font-semibold text-primary-foreground">{t("spaces.new", { count: unreadIn(s.id) })}</span>
                 )}
               </div>
             </Link>

@@ -31,10 +31,12 @@ export function SpaceTour() {
   const last = step === STEPS.length - 1;
 
   return (
-    <section aria-label={t("tour.label")} className="mt-3 rounded-3xl bg-tint p-4">
+    <section aria-label={t("tour.label")} className="animate-enter mt-3 rounded-3xl bg-tint p-4">
       <p className="text-xs font-semibold text-muted-foreground">{t("tour.step", { n: step + 1, total: STEPS.length })}</p>
+      <div key={step} className="animate-fade">
       <h2 className="mt-1 font-semibold">{t(current.title)}</h2>
       <p className="mt-1 text-sm leading-relaxed">{t(current.body)}</p>
+      </div>
       <div className="mt-4 flex items-center gap-2">
         {step > 0 && (
           <button onClick={() => setStep(step - 1)} className="h-10 rounded-full px-4 text-sm font-semibold text-muted-foreground hover:bg-card">{t("common.back")}</button>

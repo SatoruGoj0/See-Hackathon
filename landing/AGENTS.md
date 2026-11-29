@@ -85,6 +85,11 @@
 - Friendship uses Merino / Rock Blue / Venice Blue (`.theme-friendship`), Collaboration uses
   Cornsilk / Olive Leaf / Black Forest (`.theme-collaboration`), both in `src/styles.css`.
 - The app header and the sticky feed toolbar share `--app-header-height`.
+- Motion lives in `src/styles.css`: `animate-enter` (pages, new blocks), `animate-fade` (tab and
+  topic changes), `animate-msg` (chat messages), `animate-pop` (likes, unread badges), `stagger` on a
+  list's parent, `reveal` on landing sections (scroll-driven, where supported). Keep it at
+  120–260 ms, opacity and transform only, with `backwards` fill so no transform stays behind
+  (it would break fixed and sticky children). Reduce motion and the system setting turn it all off.
 
 ## Languages
 - The app is in English, Georgian and Russian. Texts are in `src/i18n/en.ts` (the source),

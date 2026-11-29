@@ -59,7 +59,7 @@ function AuthPage() {
           <Link to="/" className="inline-flex min-h-11 items-center px-2 text-sm font-semibold">{t("common.back")}</Link>
         </div>
       </div>
-      <div className="relative mx-auto flex w-full max-w-md flex-1 flex-col justify-center">
+      <div className="animate-enter relative mx-auto flex w-full max-w-md flex-1 flex-col justify-center">
         <h1 className="text-5xl font-semibold leading-tight">{t("landing.heroTitle")}</h1>
         <p className="mt-4 text-lg text-muted-foreground">
           {t("landing.heroText")}

@@ -141,7 +141,7 @@ function Feed() {
               <p className="flex items-center gap-1.5 text-xs font-semibold uppercase tracking-widest text-primary">
                 <Sparkle className="h-3.5 w-3.5" strokeWidth={1.75} /> {t("feed.recommended")}
               </p>
-              <div className="mt-3 grid gap-3 sm:grid-cols-2">
+              <div className="stagger mt-3 grid gap-3 sm:grid-cols-2">
                 {recommendations.data.map((rec: FeedRecommendation) => (
                   <div key={rec.id} className="flex flex-col justify-between rounded-2xl border border-border bg-card p-3.5">
                     <div>
@@ -212,7 +212,7 @@ function Feed() {
             </section>
           )}
 
-          <div className="space-y-4">
+          <div className="stagger space-y-4">
             {meetups.isPending && <p className="text-muted-foreground">{t("meetups.loading")}</p>}
             {meetups.isError && <p className="text-destructive">{t("meetups.loadFailed")}</p>}
             {meetups.data?.items.map((m) => (
@@ -239,7 +239,7 @@ function Feed() {
         </div>
       ) : (
         <>
-          <div className="divide-y divide-border" role="tabpanel" aria-label={t(`feed.scope.${scope}`)}>
+          <div className="stagger divide-y divide-border" role="tabpanel" aria-label={t(`feed.scope.${scope}`)}>
           {posts.isPending && <p className="text-muted-foreground">{t("feed.loadingPosts")}</p>}
           {posts.isError && <p className="text-destructive">{t("feed.loadFailed")}</p>}
           {visible.map((p) => <PostCard key={p.id} post={p} authors={authors} mode={mode} />)}
@@ -343,7 +343,7 @@ function PostCard({ post, authors, mode }: { post: Post; authors: Authors; mode:
       <p className="mt-3 whitespace-pre-wrap break-words text-[15px] leading-relaxed">{post.body}</p>
       <div className="mt-2 flex items-center gap-1 text-sm text-muted-foreground">
         <Button variant="ghost" onClick={() => like.mutate()} aria-label={post.liked ? t("feed.unlike") : t("feed.like")} aria-pressed={post.liked} className={cn("h-11 gap-1.5 rounded-[8px] px-3 text-muted-foreground", post.liked && "text-primary")}>
-          <Heart className={cn("h-4 w-4", post.liked && "fill-current")} strokeWidth={1.5} /> {post.like_count}
+          <Heart key={String(post.liked)} className={cn("h-4 w-4", post.liked && "animate-pop fill-current")} strokeWidth={1.5} /> {post.like_count}
         </Button>
         <Button variant="ghost" aria-label={t("feed.comments")} aria-expanded={open} onClick={() => setOpen(!open)} className="h-11 gap-1.5 rounded-[8px] px-3 text-muted-foreground">
           <MessageCircle className="h-4 w-4" strokeWidth={1.5} /> {post.comments.length}

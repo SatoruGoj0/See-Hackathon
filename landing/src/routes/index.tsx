@@ -45,7 +45,7 @@ function Landing() {
 
       <section className="relative">
         <Shapes />
-        <div className="relative mx-auto grid max-w-6xl gap-12 px-6 pb-24 pt-12 md:grid-cols-[1.1fr_1fr] md:pt-20">
+        <div className="stagger relative mx-auto grid max-w-6xl gap-12 px-6 pb-24 pt-12 md:grid-cols-[1.1fr_1fr] md:pt-20">
           <div>
             <h1 className="text-5xl font-semibold leading-[1.05] text-foreground md:text-7xl">{t("landing.heroTitle")}</h1>
             <p className="mt-6 max-w-lg text-lg leading-relaxed text-muted-foreground">
@@ -92,7 +92,7 @@ function Landing() {
       <section id="how" className="border-t border-border bg-card/60">
         <div className="mx-auto max-w-6xl px-6 py-24">
           <h2 className="text-4xl font-semibold md:text-5xl">{t("landing.howTitle")}</h2>
-          <div className="mt-14 grid gap-6 md:grid-cols-3">
+          <div className="reveal mt-14 grid gap-6 md:grid-cols-3">
             {[
               { title: t("landing.step1Title"), body: t("landing.step1Body") },
               { title: t("landing.step2Title"), body: t("landing.step2Body") },
@@ -110,7 +110,7 @@ function Landing() {
       <section id="modes" className="mx-auto max-w-6xl px-6 py-24">
         <h2 className="text-4xl font-semibold md:text-5xl">{t("landing.modesTitle")}</h2>
         <p className="mt-4 max-w-xl text-lg text-muted-foreground">{t("landing.modesText")}</p>
-        <div className="mt-12 grid gap-6 md:grid-cols-2">
+        <div className="reveal mt-12 grid gap-6 md:grid-cols-2">
           <div className="rounded-3xl bg-friend-tint p-8">
             <h3 className="text-3xl font-semibold text-friend">{t("mode.friendship")}</h3>
             <p className="mt-3 text-foreground/80">{t("landing.friendText")}</p>
@@ -133,7 +133,7 @@ function Landing() {
       </section>
 
       <section className="border-y border-border bg-card/60">
-        <div className="mx-auto grid max-w-6xl gap-10 px-6 py-24 md:grid-cols-2">
+        <div className="reveal mx-auto grid max-w-6xl gap-10 px-6 py-24 md:grid-cols-2">
           <div>
             <h2 className="text-4xl font-semibold">{t("landing.guideTitle")}</h2>
             <p className="mt-4 text-lg leading-relaxed text-muted-foreground">

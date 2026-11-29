@@ -129,7 +129,7 @@ export function SeeGuideMeetupSuggestions({
       )}
 
       {items.length > 0 && (
-        <div className="mt-3 grid gap-2.5">
+        <div className="stagger mt-3 grid gap-2.5">
           {items.map((s) => (
             <div
               key={`${s.suggestion_type}-${s.event_id ?? s.partner_id}`}
