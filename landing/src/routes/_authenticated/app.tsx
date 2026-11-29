@@ -113,8 +113,8 @@ function Shell() {
         <ul className="grid grid-cols-4">
           {nav.map((n) => (
             <li key={n.to}>
-              <Link to={n.to} activeOptions={{ exact: n.exact }} className="relative flex h-16 flex-col items-center justify-center gap-1 text-xs font-semibold text-muted-foreground data-[status=active]:text-primary">
-                <n.icon className="h-5 w-5" strokeWidth={1.5} /> {n.label}
+              <Link to={n.to} activeOptions={{ exact: n.exact }} className="relative flex h-16 flex-col items-center justify-center gap-1 px-1 text-xs font-semibold text-muted-foreground data-[status=active]:text-primary">
+                <n.icon className="h-5 w-5" strokeWidth={1.5} /> <span className="max-w-full truncate">{n.label}</span>
                 {n.to === "/app/spaces" && <UnreadBadge count={unreadTotal} className="absolute left-1/2 top-2 ml-2" />}
               </Link>
             </li>
@@ -129,7 +129,7 @@ function UnreadBadge({ count, className }: { count: number; className?: string }
   const { t } = useT();
   if (count <= 0) return null;
   return (
-    <span key={count} className={cn("animate-pop inline-flex h-5 min-w-5 items-center justify-center rounded-full bg-primary px-1.5 text-[11px] font-semibold leading-none text-primary-foreground", className)}>
+    <span key={count} className={cn("animate-pop inline-flex h-5 min-w-5 items-center justify-center rounded-full bg-primary px-1.5 text-xs font-semibold leading-none text-primary-foreground", className)}>
       <span className="sr-only">{t("nav.unread")} </span>{count > 99 ? "99+" : count}
     </span>
   );

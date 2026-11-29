@@ -2,7 +2,11 @@ import { createFileRoute, Link } from "@tanstack/react-router";
 import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { toast } from "sonner";
+<<<<<<< HEAD
 import { Calendar, CalendarPlus, ExternalLink, Heart, Languages, MapPin, MessageCircle, PenLine, Send, Settings2, Sparkle, Trash2 } from "lucide-react";
+=======
+import { Calendar, CalendarPlus, ExternalLink, Heart, MapPin, MessageCircle, PenLine, Send, Settings2, Trash2 } from "lucide-react";
+>>>>>>> 1c63017bb042488903a5ad7a94d38607584065c4
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle, DialogTrigger } from "@/components/ui/dialog";
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "@/components/ui/tooltip";
@@ -94,8 +98,9 @@ function Feed() {
         {t(tab === "meetups" ? "feed.meetupsTitle" : "feed.title", { mode: t(`mode.${mode}`) })}
       </h1>
       <TooltipProvider delayDuration={200}>
-        <div aria-label={t("feed.controls")} className="sticky top-[var(--app-header-height)] z-30 -mx-4 flex min-h-16 flex-wrap items-center justify-between gap-2 border-b border-border bg-background/95 px-4 py-1.5 backdrop-blur-sm sm:flex-nowrap sm:py-0 md:mx-0 md:px-0">
-          <div role="tablist" aria-label={t("feed.network")} className="flex h-12 min-w-0 items-center gap-1 sm:h-16">
+        <div aria-label={t("feed.controls")} className="sticky top-[var(--app-header-height)] z-30 -mx-4 flex h-16 items-center justify-between gap-2 border-b border-border bg-background/95 px-4 backdrop-blur-sm md:mx-0 md:px-0">
+          {/* One row on every screen: on a narrow phone (or in Georgian) the tabs scroll sideways. */}
+          <div role="tablist" aria-label={t("feed.network")} className="no-scrollbar flex h-full min-w-0 flex-1 items-center gap-1 overflow-x-auto">
             {tabs.map((t, idx) => (
               <Button key={t.key} variant="ghost" role="tab" aria-selected={tab === t.key} tabIndex={tab === t.key ? 0 : -1} onClick={() => setTab(t.key)}
                 onKeyDown={(e) => {
@@ -107,12 +112,13 @@ function Feed() {
                   const els = e.currentTarget.parentElement?.querySelectorAll<HTMLButtonElement>('[role="tab"]');
                   els?.[nextIdx]?.focus();
                 }}
-                className={cn("relative h-full rounded-none px-2 text-sm font-medium hover:bg-transparent sm:px-4",
+                className={cn("relative h-full shrink-0 rounded-none px-2 text-sm font-medium hover:bg-transparent sm:px-4",
                   tab === t.key ? "text-primary hover:text-primary after:absolute after:inset-x-2 after:bottom-0 after:h-0.5 after:bg-primary sm:after:inset-x-4" : "text-muted-foreground hover:text-foreground")}>
                 {t.label}
               </Button>
             ))}
           </div>
+<<<<<<< HEAD
           <div className="flex shrink-0 items-center gap-1.5">
             <div
               role="group"
@@ -140,6 +146,21 @@ function Feed() {
                   </button>
                 );
               })}
+=======
+          <div className="flex shrink-0 items-center gap-1">
+            {/* Room for the Out network settings button, kept on wider screens so the row doesn't jump. */}
+            <div className={cn("h-11 w-11", tab !== "out" && "hidden sm:block")}>
+              {tab === "out" && (
+                <Tooltip>
+                  <TooltipTrigger asChild>
+                    <Button asChild variant="ghost" size="icon" className="h-11 w-11 rounded-xl text-muted-foreground">
+                      <Link to="/app/profile" aria-label={t("feed.outPrefs")}><Settings2 strokeWidth={1.5} /></Link>
+                    </Button>
+                  </TooltipTrigger>
+                  <TooltipContent>{t("feed.outPrefs")}</TooltipContent>
+                </Tooltip>
+              )}
+>>>>>>> 1c63017bb042488903a5ad7a94d38607584065c4
             </div>
             <button
               type="button"
@@ -166,8 +187,8 @@ function Feed() {
               </Tooltip>
             )}
             {tab === "meetups" ? (
-              <Button onClick={() => openHostModal(null)} className="h-11 rounded-[8px] px-3 sm:px-4">
-                <CalendarPlus strokeWidth={1.5} /><span>{t("feed.createMeetup")}</span>
+              <Button onClick={() => openHostModal(null)} className="h-11 rounded-xl px-3 sm:px-4">
+                <CalendarPlus strokeWidth={1.5} /><span className="sr-only sm:not-sr-only">{t("feed.createMeetup")}</span>
               </Button>
             ) : (
               <Composer mode={mode} onPublished={() => { setTab("in"); requestAnimationFrame(() => window.scrollTo({ top: 0, behavior: "auto" })); }} />
@@ -180,18 +201,18 @@ function Feed() {
         <div role="tabpanel" aria-label={t("feed.meetupsTab")} className="pt-4">
           {recommendations.data && recommendations.data.length > 0 && (
             <section aria-label={t("feed.recommended")} className="mb-5 rounded-3xl border border-border bg-tint/45 p-4">
-              <p className="flex items-center gap-1.5 text-xs font-semibold uppercase tracking-widest text-primary">
-                <Sparkle className="h-3.5 w-3.5" strokeWidth={1.75} /> {t("feed.recommended")}
+              <p className="text-sm font-semibold text-primary">
+                {t("feed.recommended")}
               </p>
               <div className="stagger mt-3 grid gap-3 sm:grid-cols-2">
                 {recommendations.data.map((rec: FeedRecommendation) => (
                   <div key={rec.id} className="flex flex-col justify-between rounded-2xl border border-border bg-card p-3.5">
                     <div>
                       <div className="flex flex-wrap items-center gap-1.5">
-                        <span className={cn("rounded-full px-2 py-0.5 text-[11px] font-semibold", rec.intention === "friendship" ? "bg-friend-tint text-friend" : "bg-collab-tint text-collab")}>
+                        <span className={cn("rounded-full px-2 py-0.5 text-xs font-semibold", rec.intention === "friendship" ? "bg-friend-tint text-friend" : "bg-collab-tint text-collab")}>
                           {t(`mode.${rec.intention}`)}
                         </span>
-                        <span className="rounded-full bg-tint px-2 py-0.5 text-[11px] font-semibold text-primary">
+                        <span className="rounded-full bg-tint px-2 py-0.5 text-xs font-semibold text-primary">
                           {rec.kind === "join_table" ? t("meetups.seatsLeft", { count: rec.seats_left ?? 1 }) : t("meetups.partnerEvent")}
                         </span>
                       </div>
@@ -292,7 +313,7 @@ function Feed() {
           <div ref={sentinel} />
           {hasNextPage && (
             <div className="flex justify-center py-6">
-              <Button variant="ghost" onClick={() => void fetchNextPage()} disabled={isFetchingNextPage} className="h-11 rounded-[8px] px-5">
+              <Button variant="ghost" onClick={() => void fetchNextPage()} disabled={isFetchingNextPage} className="h-11 rounded-xl px-5">
                 {isFetchingNextPage ? t("common.loading") : t("common.loadMore")}
               </Button>
             </div>
@@ -323,14 +344,14 @@ function Composer({ mode, onPublished }: { mode: Mode; onPublished: () => void }
       <Tooltip>
         <TooltipTrigger asChild>
           <DialogTrigger asChild>
-            <Button aria-label={t("feed.newPost")} className="h-11 w-11 rounded-[8px] px-0 sm:w-auto sm:px-4">
+            <Button aria-label={t("feed.newPost")} className="h-11 w-11 rounded-xl px-0 sm:w-auto sm:px-4">
               <PenLine strokeWidth={1.5} /><span className="hidden sm:inline">{t("feed.newPost")}</span>
             </Button>
           </DialogTrigger>
         </TooltipTrigger>
         <TooltipContent>{t("feed.newPost")}</TooltipContent>
       </Tooltip>
-      <DialogContent className={cn("max-h-[calc(100dvh-2rem)] w-[calc(100%-2rem)] overflow-y-auto rounded-[8px] bg-card p-5 sm:rounded-[8px] sm:p-6", mode === "friendship" ? "theme-friendship" : "theme-collaboration")}>
+      <DialogContent className={cn("max-h-[calc(100dvh-2rem)] w-[calc(100%-2rem)] overflow-y-auto rounded-xl bg-card p-5 sm:rounded-xl sm:p-6", mode === "friendship" ? "theme-friendship" : "theme-collaboration")}>
         <DialogHeader className="text-left">
           <DialogTitle className="font-sans tracking-normal">{t("feed.newPost")}</DialogTitle>
           <DialogDescription>{t("feed.title", { mode: t(`mode.${mode}`) })}</DialogDescription>
@@ -346,9 +367,9 @@ function Composer({ mode, onPublished }: { mode: Mode; onPublished: () => void }
             className="w-full resize-none bg-transparent py-2 text-base leading-relaxed outline-hidden placeholder:text-muted-foreground" />
           <label htmlFor="post-topic" className="block text-xs font-medium text-muted-foreground">{t("feed.topic")}</label>
           <input id="post-topic" value={tag} onChange={(e) => setTag(e.target.value.slice(0, LIMITS.postTag))} maxLength={LIMITS.postTag}
-            className="mt-2 h-11 w-full rounded-[8px] border border-input bg-background px-3 text-sm outline-hidden placeholder:text-muted-foreground focus:ring-2 focus:ring-ring" />
+            className="mt-2 h-11 w-full rounded-xl border border-input bg-background px-3 text-sm outline-hidden placeholder:text-muted-foreground focus:ring-2 focus:ring-ring" />
           <div className="mt-5 flex justify-end border-t border-border pt-4">
-            <Button type="submit" disabled={!body.trim() || m.isPending} className="h-11 rounded-[8px] px-5">
+            <Button type="submit" disabled={!body.trim() || m.isPending} className="h-11 rounded-xl px-5">
               <Send strokeWidth={1.5} /> {m.isPending ? t("feed.posting") : t("feed.post")}
             </Button>
           </div>
@@ -394,17 +415,17 @@ function PostCard({
         </div>
       </div>
       {post.tag && <p className="mt-3 break-words text-xs font-medium text-primary">{post.tag}</p>}
-      <p className="mt-3 whitespace-pre-wrap break-words text-[15px] leading-relaxed">{post.body}</p>
+      <p className="mt-3 whitespace-pre-wrap break-words text-base leading-relaxed">{post.body}</p>
       <InlineTranslator itemId={`post:${post.id}`} text={post.body} targetLang={preferredLang} auto={autoTranslate} />
       <div className="mt-2 flex items-center gap-1 text-sm text-muted-foreground">
-        <Button variant="ghost" onClick={() => like.mutate()} aria-label={post.liked ? t("feed.unlike") : t("feed.like")} aria-pressed={post.liked} className={cn("h-11 gap-1.5 rounded-[8px] px-3 text-muted-foreground", post.liked && "text-primary")}>
+        <Button variant="ghost" onClick={() => like.mutate()} aria-label={post.liked ? t("feed.unlike") : t("feed.like")} aria-pressed={post.liked} className={cn("h-11 gap-1.5 rounded-xl px-3 text-muted-foreground", post.liked && "text-primary")}>
           <Heart key={String(post.liked)} className={cn("h-4 w-4", post.liked && "animate-pop fill-current")} strokeWidth={1.5} /> {post.like_count}
         </Button>
-        <Button variant="ghost" aria-label={t("feed.comments")} aria-expanded={open} onClick={() => setOpen(!open)} className="h-11 gap-1.5 rounded-[8px] px-3 text-muted-foreground">
+        <Button variant="ghost" aria-label={t("feed.comments")} aria-expanded={open} onClick={() => setOpen(!open)} className="h-11 gap-1.5 rounded-xl px-3 text-muted-foreground">
           <MessageCircle className="h-4 w-4" strokeWidth={1.5} /> {post.comments.length}
         </Button>
         {post.user_id === me.id && (
-          <Button variant="ghost" size="icon" onClick={() => del.mutate()} aria-label={t("feed.deletePost")} className="ml-auto h-11 w-11 rounded-[8px] text-muted-foreground">
+          <Button variant="ghost" size="icon" onClick={() => del.mutate()} aria-label={t("feed.deletePost")} className="ml-auto h-11 w-11 rounded-xl text-muted-foreground">
             <Trash2 className="h-4 w-4" strokeWidth={1.5} />
           </Button>
         )}
@@ -416,7 +437,7 @@ function PostCard({
             return (
               <div key={c.id} className="flex gap-2">
                 <PersonAvatar author={a} size={28} />
-                <div className="min-w-0 flex-1 break-words rounded-[8px] bg-muted px-3 py-2 text-sm">
+                <div className="min-w-0 flex-1 break-words rounded-xl bg-muted px-3 py-2 text-sm">
                   <span className="font-semibold">{a.name}</span> {c.body}
                   <InlineTranslator itemId={`comment:${c.id}`} text={c.body} targetLang={preferredLang} label={t("translate.button")} auto={autoTranslate} className="mt-1" />
                 </div>
@@ -425,8 +446,8 @@ function PostCard({
           })}
           <form onSubmit={(e) => { e.preventDefault(); if (comment.trim()) send.mutate(); }} className="flex gap-2">
             <input value={comment} onChange={(e) => setComment(e.target.value)} maxLength={LIMITS.comment} placeholder={t("feed.writeComment")} aria-label={t("feed.writeComment")}
-              className="h-11 min-w-0 flex-1 rounded-[8px] border border-input bg-background px-3 text-sm outline-hidden focus:border-accent" />
-            <Button type="submit" disabled={!comment.trim() || send.isPending} className="h-11 rounded-[8px] px-4">{t("feed.reply")}</Button>
+              className="h-11 min-w-0 flex-1 rounded-xl border border-input bg-background px-3 text-sm outline-hidden focus:border-accent" />
+            <Button type="submit" disabled={!comment.trim() || send.isPending} className="h-11 rounded-xl px-4">{t("feed.reply")}</Button>
           </form>
         </div>
       )}

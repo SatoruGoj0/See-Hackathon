@@ -305,6 +305,10 @@
     animation-range: entry 0% entry 40%;
   }
 }
+/* Sideways-scrolling rows (feed tabs) without a visible scrollbar. */
+.no-scrollbar { scrollbar-width: none; }
+.no-scrollbar::-webkit-scrollbar { display: none; }
+
 /* Buttons give a little when pressed. */
 button.rounded-full:not(:disabled):active,
 a.rounded-full:active {

@@ -88,7 +88,7 @@ export function SeeGuideMeetupSuggestions({
     <div className="rounded-3xl border border-border bg-tint/50 p-4">
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div>
-          <p className="text-xs font-semibold uppercase tracking-widest text-primary">
+          <p className="text-sm font-semibold text-primary">
             {t("ideas.title")}
           </p>
           {hooks.length > 0 && (
@@ -137,10 +137,10 @@ export function SeeGuideMeetupSuggestions({
             >
               <div>
                 <div className="flex flex-wrap items-center gap-1.5">
-                  <span className="rounded-full bg-tint px-2 py-0.5 text-[11px] font-semibold text-primary">
+                  <span className="rounded-full bg-tint px-2 py-0.5 text-xs font-semibold text-primary">
                     {s.suggestion_type === "event" ? t("ideas.event") : t("ideas.partnerSpot")}
                   </span>
-                  <span className="rounded-full bg-muted px-2 py-0.5 text-[11px] font-medium text-muted-foreground">
+                  <span className="rounded-full bg-muted px-2 py-0.5 text-xs font-medium text-muted-foreground">
                     {s.source === "ai" ? t("ideas.aiPick") : t("ideas.guidePick")}
                   </span>
                 </div>
