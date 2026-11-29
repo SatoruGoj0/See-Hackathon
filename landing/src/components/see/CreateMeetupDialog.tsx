@@ -278,7 +278,7 @@ export function CreateMeetupDialog({
           }}
         >
           <div>
-            <label htmlFor="meetup-title" className="block text-xs font-semibold uppercase tracking-wide text-muted-foreground">
+            <label htmlFor="meetup-title" className="block text-sm font-medium">
               {t("create.title")}
             </label>
             <input
@@ -293,7 +293,7 @@ export function CreateMeetupDialog({
 
           <div className="grid gap-3 sm:grid-cols-2">
             <div>
-              <span className="block text-xs font-semibold uppercase tracking-wide text-muted-foreground">{t("create.intention")}</span>
+              <span className="block text-sm font-medium">{t("create.intention")}</span>
               <div className="mt-1.5 flex gap-2">
                 {MODES.map((m) => (
                   <button
@@ -318,7 +318,7 @@ export function CreateMeetupDialog({
             </div>
 
             <div>
-              <span className="block text-xs font-semibold uppercase tracking-wide text-muted-foreground">{t("create.maxSeats")}</span>
+              <span className="block text-sm font-medium">{t("create.maxSeats")}</span>
               <div className="mt-1.5 flex gap-2">
                 {[4, 5, 6].map((n) => (
                   <button
@@ -338,7 +338,7 @@ export function CreateMeetupDialog({
           </div>
 
           <div>
-            <label htmlFor="meetup-when" className="block text-xs font-semibold uppercase tracking-wide text-muted-foreground">
+            <label htmlFor="meetup-when" className="block text-sm font-medium">
               {t("create.when")}
             </label>
             <input
@@ -352,7 +352,7 @@ export function CreateMeetupDialog({
 
           {partnerSuggestions.length > 0 && (
             <div>
-              <p className="text-xs font-semibold uppercase tracking-wide text-primary">
+              <p className="text-sm font-semibold text-primary">
                 {spaceId ? t("create.partnersSpace") : t("create.partnersFeed")}
               </p>
               <div className="mt-2 grid gap-2 sm:grid-cols-2">
@@ -370,7 +370,7 @@ export function CreateMeetupDialog({
                     >
                       <div className="flex items-center justify-between gap-2">
                         <span className="truncate text-sm font-semibold">{p.name}</span>
-                        <span className="shrink-0 rounded-full bg-card px-2 py-0.5 text-[11px] font-medium text-muted-foreground">
+                        <span className="shrink-0 rounded-full bg-card px-2 py-0.5 text-xs font-medium text-muted-foreground">
                           {p.district}
                         </span>
                       </div>
@@ -383,7 +383,7 @@ export function CreateMeetupDialog({
           )}
 
           <div>
-            <label htmlFor="place-search" className="block text-xs font-semibold uppercase tracking-wide text-muted-foreground">
+            <label htmlFor="place-search" className="block text-sm font-medium">
               {t("create.search")}
             </label>
             <div className="relative mt-1.5">
@@ -419,7 +419,7 @@ export function CreateMeetupDialog({
 
           <div className="grid gap-3 sm:grid-cols-2">
             <div>
-              <label htmlFor="venue-name" className="block text-xs font-semibold uppercase tracking-wide text-muted-foreground">
+              <label htmlFor="venue-name" className="block text-sm font-medium">
                 {t("create.venue")}
               </label>
               <input
@@ -435,7 +435,7 @@ export function CreateMeetupDialog({
               />
             </div>
             <div>
-              <label htmlFor="venue-district" className="block text-xs font-semibold uppercase tracking-wide text-muted-foreground">
+              <label htmlFor="venue-district" className="block text-sm font-medium">
                 {t("create.district")}
               </label>
               <input
@@ -450,7 +450,7 @@ export function CreateMeetupDialog({
           </div>
 
           <div>
-            <label htmlFor="venue-address" className="block text-xs font-semibold uppercase tracking-wide text-muted-foreground">
+            <label htmlFor="venue-address" className="block text-sm font-medium">
               {t("create.address")}
             </label>
             <input
@@ -488,7 +488,7 @@ export function CreateMeetupDialog({
           )}
 
           <div>
-            <label htmlFor="meetup-desc" className="block text-xs font-semibold uppercase tracking-wide text-muted-foreground">
+            <label htmlFor="meetup-desc" className="block text-sm font-medium">
               {t("create.note")}
             </label>
             <textarea

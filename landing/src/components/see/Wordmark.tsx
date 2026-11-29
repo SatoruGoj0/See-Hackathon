@@ -9,7 +9,7 @@ export function Wordmark({ withTagline = false, className }: { withTagline?: boo
     <Link to="/" className={cn("inline-flex flex-col items-start leading-none", className)} aria-label={t("brand.home")}>
       <Logo className="h-9 text-brand" title="SEE" />
       {withTagline && (
-        <span className="mt-1.5 text-[10px] font-semibold uppercase tracking-[0.22em] text-muted-foreground">
+        <span className="mt-1.5 text-[10px] font-semibold uppercase max-[400px]:hidden tracking-[0.22em] text-muted-foreground">
           Social Exchange Experience
         </span>
       )}

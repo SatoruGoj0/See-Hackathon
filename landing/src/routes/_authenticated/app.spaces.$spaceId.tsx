@@ -510,7 +510,7 @@ function Chat({
                     type="button"
                     disabled={tr?.loading}
                     onClick={() => handleToggleMessageTranslation(m.id, m.body)}
-                    className="mt-1.5 inline-flex items-center gap-1 text-[11px] font-medium text-primary underline-offset-2 hover:underline disabled:opacity-60"
+                    className="mt-1.5 inline-flex items-center gap-1 text-xs font-medium text-primary underline-offset-2 hover:underline disabled:opacity-60"
                   >
                     {tr?.loading
                       ? t("translate.working")
@@ -550,7 +550,7 @@ function Chat({
                       type="button"
                       disabled={tr?.loading}
                       onClick={() => handleToggleMessageTranslation(m.id, m.body)}
-                      className="inline-flex items-center gap-1 text-[11px] font-medium text-muted-foreground underline-offset-2 hover:text-foreground hover:underline disabled:opacity-60"
+                      className="inline-flex items-center gap-1 text-xs font-medium text-muted-foreground underline-offset-2 hover:text-foreground hover:underline disabled:opacity-60"
                     >
                       {tr?.loading
                         ? t("translate.working")
@@ -687,7 +687,8 @@ function SpacePanel({
       <div role="tablist" aria-label={t("space.panel")} className="flex shrink-0 gap-1 border-b border-border px-2 pt-2">
         {PANEL_TABS.map((p) => (
           <button key={p.key} role="tab" aria-selected={tab === p.key} onClick={() => onTab(p.key)}
-            className={cn("relative h-11 flex-1 rounded-t-xl px-2 text-sm font-semibold",
+            title={t(p.label)}
+            className={cn("relative h-11 min-w-0 flex-1 truncate rounded-t-xl px-1.5 text-sm font-semibold",
               tab === p.key ? "text-primary after:absolute after:inset-x-3 after:bottom-0 after:h-0.5 after:rounded-full after:bg-primary" : "text-muted-foreground hover:text-foreground")}>
             {t(p.label)}
           </button>

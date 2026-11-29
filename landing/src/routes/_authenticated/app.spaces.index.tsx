@@ -110,7 +110,7 @@ function Spaces() {
         <div className="stagger mt-6 grid gap-4 sm:grid-cols-2">
           {spaces.data.map((s) => (
             <Link key={s.id} to="/app/spaces/$spaceId" params={{ spaceId: s.id }}
-              className={cn("group rounded-3xl p-6 transition-transform duration-200 hover:-translate-y-0.5", s.mode === "friendship" ? "bg-friend-tint" : "bg-collab-tint")}>
+              className={cn("group rounded-3xl p-6 transition-[filter] duration-150 hover:brightness-95", s.mode === "friendship" ? "bg-friend-tint" : "bg-collab-tint")}>
               <span className={cn("inline-flex items-center gap-1.5 text-xs font-semibold uppercase tracking-widest", s.mode === "friendship" ? "text-friend" : "text-collab")}>
                 {s.mode === "friendship" ? <HeartHandshake className="h-3.5 w-3.5" strokeWidth={1.75} /> : <Lightbulb className="h-3.5 w-3.5" strokeWidth={1.75} />}
                 {t(`mode.${s.mode}`)}{s.kind === "meetup" && ` · ${t("spaces.meetupChat")}`}
