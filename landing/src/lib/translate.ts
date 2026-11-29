@@ -1,9 +1,6 @@
-import { useEffect, useState } from "react";
 import type { TranslateLang } from "../../shared/validation";
-
-const LANG_STORAGE_KEY = "see-translate-lang";
-const AUTO_CHAT_STORAGE_KEY = "see-auto-translate-chat";
-const PREFS_EVENT = "see-translate-prefs";
+import { useT } from "../i18n";
+import { usePreferences } from "./preferences";
 
 export type InlineTranslationEntry = {
   originalText: string;
@@ -24,8 +21,15 @@ const LANG_NAME: Record<string, string> = {
   ru: "Russian",
 };
 
-export function formatLangName(code: string): string {
+/** A language's name in the interface language ("Georgian", "грузинский", "ქართული"). */
+export function formatLangName(code: string, uiLang = "en"): string {
   const norm = code.trim().toLowerCase();
+  try {
+    const name = new Intl.DisplayNames([uiLang], { type: "language" }).of(norm);
+    if (name && name.toLowerCase() !== norm) return name;
+  } catch {
+    // Unknown code or no Intl.DisplayNames: fall back below.
+  }
   return LANG_NAME[norm] ?? norm.toUpperCase();
 }
 
@@ -62,72 +66,12 @@ export function needsTranslation(text: string, targetLang: TranslateLang): boole
   return !(cyrillic > 0 && cyrillic >= totalLetters * 0.5);
 }
 
-export function readPreferredTranslateLang(): TranslateLang {
-  try {
-    if (typeof window === "undefined" || !window.localStorage) return "en";
-    const v = window.localStorage.getItem(LANG_STORAGE_KEY);
-    return v === "ka" || v === "ru" || v === "en" ? v : "en";
-  } catch {
-    return "en";
-  }
-}
-
-export function readAutoTranslateChat(): boolean {
-  try {
-    if (typeof window === "undefined" || !window.localStorage) return false;
-    return window.localStorage.getItem(AUTO_CHAT_STORAGE_KEY) === "1";
-  } catch {
-    return false;
-  }
-}
-
-function notifyPrefsChanged() {
-  if (typeof window !== "undefined") {
-    window.dispatchEvent(new Event(PREFS_EVENT));
-  }
-}
-
-export function useTranslatePreferences() {
-  const [preferredLang, setLangState] = useState<TranslateLang>(readPreferredTranslateLang);
-  const [autoTranslateChat, setAutoState] = useState<boolean>(readAutoTranslateChat);
-
-  useEffect(() => {
-    const sync = () => {
-      setLangState(readPreferredTranslateLang());
-      setAutoState(readAutoTranslateChat());
-    };
-    window.addEventListener(PREFS_EVENT, sync);
-    window.addEventListener("storage", sync);
-    return () => {
-      window.removeEventListener(PREFS_EVENT, sync);
-      window.removeEventListener("storage", sync);
-    };
-  }, []);
-
-  const setPreferredLang = (lang: TranslateLang) => {
-    setLangState(lang);
-    try {
-      window.localStorage?.setItem(LANG_STORAGE_KEY, lang);
-    } catch {
-      // Ignore storage errors in restricted contexts.
-    }
-    notifyPrefsChanged();
-  };
-
-  const setAutoTranslateChat = (enabled: boolean) => {
-    setAutoState(enabled);
-    try {
-      window.localStorage?.setItem(AUTO_CHAT_STORAGE_KEY, enabled ? "1" : "0");
-    } catch {
-      // Ignore storage errors in restricted contexts.
-    }
-    notifyPrefsChanged();
-  };
-
-  return {
-    preferredLang,
-    setPreferredLang,
-    autoTranslateChat,
-    setAutoTranslateChat,
-  };
+/**
+ * Translation settings. Messages and posts are translated into the interface language (one
+ * language setting for the whole app); whether that happens without a tap is set in Settings.
+ */
+export function useTranslatePreferences(): { preferredLang: TranslateLang; autoTranslateChat: boolean; autoTranslateFeed: boolean } {
+  const { lang } = useT();
+  const { autoTranslateChat, autoTranslateFeed } = usePreferences();
+  return { preferredLang: lang, autoTranslateChat, autoTranslateFeed };
 }

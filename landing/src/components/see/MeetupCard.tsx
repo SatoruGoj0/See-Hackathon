@@ -1,26 +1,15 @@
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
-import { Calendar, CheckCircle2, ExternalLink, MapPin, Sparkles, Users } from "lucide-react";
+import { Calendar, CheckCircle2, ExternalLink, MapPin, Users } from "lucide-react";
 import { toast } from "sonner";
 import { InlineTranslator } from "@/components/see/InlineTranslator";
 import { PersonAvatar } from "@/components/see/PersonAvatar";
 import { Button } from "@/components/ui/button";
 import { api } from "@/lib/api";
-import { googleMapsUrl, MODE_LABEL, resolveAuthor, type Authors, type Meetup } from "@/lib/see";
+import { googleMapsUrl, resolveAuthor, type Authors, type Meetup } from "@/lib/see";
 import { useTranslatePreferences } from "@/lib/translate";
 import { cn } from "@/lib/utils";
-
-function formatMeetupTime(iso: string) {
-  const date = new Date(iso);
-  if (Number.isNaN(date.getTime())) return iso;
-  return new Intl.DateTimeFormat(undefined, {
-    weekday: "short",
-    month: "short",
-    day: "numeric",
-    hour: "2-digit",
-    minute: "2-digit",
-  }).format(date);
-}
+import { formatWhen, useT } from "@/i18n";
 
 export function MeetupCard({
   meetup,
@@ -32,7 +21,10 @@ export function MeetupCard({
   compact?: boolean;
 }) {
   const qc = useQueryClient();
-  const { preferredLang } = useTranslatePreferences();
+  const { t, lang } = useT();
+  const { preferredLang, autoTranslateChat, autoTranslateFeed } = useTranslatePreferences();
+  // Compact cards sit in a Space chat; full cards are in the feed.
+  const autoTranslate = compact ? autoTranslateChat : autoTranslateFeed;
   const isGoing = meetup.my_rsvp === "going";
   const isCheckedIn = meetup.my_rsvp === "checked_in";
   const inSeat = isGoing || isCheckedIn;
@@ -52,18 +44,18 @@ export function MeetupCard({
       api(`/meetups/${meetup.id}/rsvp`, { method: "POST", body: { status } }),
     onSuccess: async (_data, status) => {
       await invalidate();
-      toast.success(status === "going" ? "Seat reserved!" : "Left meetup seat");
+      toast.success(status === "going" ? t("meetups.seatReserved") : t("meetups.left"));
     },
-    onError: (e) => toast.error(e instanceof Error ? e.message : "Could not update RSVP"),
+    onError: (e) => toast.error(e instanceof Error ? e.message : t("meetups.rsvpFailed")),
   });
 
   const checkin = useMutation({
     mutationFn: () => api(`/meetups/${meetup.id}/checkin`, { method: "POST" }),
     onSuccess: async () => {
       await invalidate();
-      toast.success("Checked in IRL!");
+      toast.success(t("meetups.checkedInToast"));
     },
-    onError: (e) => toast.error(e instanceof Error ? e.message : "Could not check in"),
+    onError: (e) => toast.error(e instanceof Error ? e.message : t("meetups.checkinFailed")),
   });
 
   const busy = rsvp.isPending || checkin.isPending;
@@ -86,11 +78,11 @@ export function MeetupCard({
                 : "bg-collab-tint text-collab",
             )}
           >
-            {MODE_LABEL[meetup.intention]}
+            {t(`mode.${meetup.intention}`)}
           </span>
           {meetup.partner_id && (
-            <span className="inline-flex items-center gap-1 rounded-full bg-tint px-2.5 py-0.5 text-xs font-semibold text-primary">
-              <Sparkles className="h-3 w-3" strokeWidth={1.75} /> Partner
+            <span className="rounded-full bg-tint px-2.5 py-0.5 text-xs font-semibold text-primary">
+              {t("meetups.partner")}
             </span>
           )}
           <span className="text-xs font-medium text-muted-foreground">
@@ -104,10 +96,9 @@ export function MeetupCard({
           )}
         >
           <Users className="h-3 w-3" strokeWidth={1.75} />
-          {meetup.attendee_count}/{meetup.max_seats} going ·{" "}
           {meetup.seats_left > 0
-            ? `${meetup.seats_left} seat${meetup.seats_left === 1 ? "" : "s"} left`
-            : "Full"}
+            ? t("meetups.goingOf", { going: meetup.attendee_count, max: meetup.max_seats })
+            : t("meetups.full")}
         </span>
       </div>
 
@@ -118,7 +109,8 @@ export function MeetupCard({
         itemId={`meetup-title:${meetup.id}`}
         text={meetup.title}
         targetLang={preferredLang}
-        label="Translate"
+        label={t("translate.button")}
+        auto={autoTranslate}
       />
       {meetup.description && (
         <div className="mt-1">
@@ -127,7 +119,8 @@ export function MeetupCard({
             itemId={`meetup-desc:${meetup.id}`}
             text={meetup.description}
             targetLang={preferredLang}
-            label="Translate"
+            label={t("translate.button")}
+            auto={autoTranslate}
           />
         </div>
       )}
@@ -135,7 +128,7 @@ export function MeetupCard({
       <div className="mt-3 space-y-1.5 text-sm text-muted-foreground">
         <p className="flex items-center gap-2 text-foreground">
           <Calendar className="h-4 w-4 shrink-0 text-primary" strokeWidth={1.75} />
-          <span>{formatMeetupTime(meetup.starts_at)}</span>
+          <span>{formatWhen(meetup.starts_at, lang)}</span>
         </p>
         <p className="flex items-start gap-2">
           <MapPin className="mt-0.5 h-4 w-4 shrink-0 text-primary" strokeWidth={1.75} />
@@ -160,7 +153,7 @@ export function MeetupCard({
           </div>
           {isCheckedIn && (
             <span className="inline-flex items-center gap-1 rounded-full bg-tint px-2.5 py-0.5 text-xs font-semibold text-primary">
-              <CheckCircle2 className="h-3.5 w-3.5" strokeWidth={1.75} /> Checked in
+              <CheckCircle2 className="h-3.5 w-3.5" strokeWidth={1.75} /> {t("meetups.checkedIn")}
             </span>
           )}
         </div>
@@ -173,7 +166,7 @@ export function MeetupCard({
               onClick={() => rsvp.mutate("going")}
               className="h-9 rounded-full px-4 text-xs font-semibold"
             >
-              {isFull ? "Table full" : rsvp.isPending ? "Joining…" : meetup.space_id ? "Going" : "Join Seat"}
+              {isFull ? t("meetups.tableFull") : rsvp.isPending ? t("meetups.joining") : meetup.space_id ? t("meetups.going") : t("meetups.joinSeat")}
             </Button>
           ) : (
             <>
@@ -184,7 +177,7 @@ export function MeetupCard({
                   onClick={() => checkin.mutate()}
                   className="h-9 rounded-full px-4 text-xs font-semibold"
                 >
-                  {checkin.isPending ? "Checking in…" : "Check In IRL"}
+                  {checkin.isPending ? t("meetups.checkingIn") : t("meetups.checkIn")}
                 </Button>
               )}
               {meetup.chat_space_id && (
@@ -193,7 +186,7 @@ export function MeetupCard({
                   params={{ spaceId: meetup.chat_space_id }}
                   className="inline-flex h-9 items-center rounded-full border border-border bg-background px-3 text-xs font-semibold text-foreground hover:bg-muted"
                 >
-                  Open chat
+                  {t("meetups.openChat")}
                 </Link>
               )}
               {!isCheckedIn && (
@@ -204,7 +197,7 @@ export function MeetupCard({
                   onClick={() => rsvp.mutate("cancelled")}
                   className="h-9 rounded-full px-3 text-xs font-semibold"
                 >
-                  Leave
+                  {t("meetups.leave")}
                 </Button>
               )}
             </>
@@ -215,7 +208,7 @@ export function MeetupCard({
             rel="noopener noreferrer"
             className="inline-flex h-9 items-center gap-1.5 rounded-full border border-border bg-background px-3 text-xs font-semibold text-foreground hover:bg-muted"
           >
-            <span>Open in Google Maps</span>
+            <span>{t("meetups.openMaps")}</span>
             <ExternalLink className="h-3.5 w-3.5" strokeWidth={1.75} />
           </a>
         </div>

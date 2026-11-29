@@ -4,6 +4,8 @@ import { useSyncExternalStore } from "react";
 
 export type Theme = "system" | "light" | "dark";
 export type Preferences = {
+  /** Interface language; "auto" follows the browser (see src/i18n). */
+  language: "auto" | "en" | "ka" | "ru";
   theme: Theme;
   largeText: boolean;
   reduceMotion: boolean;
@@ -11,14 +13,20 @@ export type Preferences = {
   enterToSend: boolean;
   /** Show browser notifications on this device (the browser also has to allow them). */
   browserNotifications: boolean;
+  /** Translate other people's chat messages / feed posts into the interface language without a tap. */
+  autoTranslateChat: boolean;
+  autoTranslateFeed: boolean;
 };
 
 export const DEFAULT_PREFERENCES: Preferences = {
+  language: "auto",
   theme: "system",
   largeText: false,
   reduceMotion: false,
   enterToSend: true,
   browserNotifications: false,
+  autoTranslateChat: false,
+  autoTranslateFeed: false,
 };
 
 export const PREFERENCES_KEY = "see-preferences";
@@ -79,6 +87,17 @@ export function applyPreferences(p: Preferences = getPreferences()) {
   root.classList.toggle("text-large", p.largeText);
   root.classList.toggle("reduce-motion", p.reduceMotion);
   root.style.colorScheme = dark ? "dark" : "light";
+  root.lang = languageOf(p.language);
+}
+
+/** Same rule as resolveLang in src/i18n, kept here so this file doesn't import the dictionaries. */
+function languageOf(choice: Preferences["language"]): string {
+  if (choice !== "auto") return choice;
+  for (const tag of navigator.languages ?? []) {
+    const base = tag.toLowerCase().split("-")[0];
+    if (base === "ka" || base === "ru" || base === "en") return base;
+  }
+  return "en";
 }
 
 /** Follows the system theme while "system" is chosen. Call once in the browser. */
@@ -93,4 +112,4 @@ export function watchSystemTheme() {
  * Runs in <head> before the page is drawn, so a dark theme doesn't flash white first.
  * Keep it in step with applyPreferences.
  */
-export const PREFERENCES_BOOT_SCRIPT = `try{var p=JSON.parse(localStorage.getItem(${JSON.stringify(PREFERENCES_KEY)})||"{}"),t=p.theme||"system",d=t==="dark"||(t==="system"&&matchMedia("(prefers-color-scheme: dark)").matches),r=document.documentElement;r.classList.toggle("dark",d);r.classList.toggle("text-large",!!p.largeText);r.classList.toggle("reduce-motion",!!p.reduceMotion);r.style.colorScheme=d?"dark":"light"}catch(e){}`;
+export const PREFERENCES_BOOT_SCRIPT = `try{var p=JSON.parse(localStorage.getItem(${JSON.stringify(PREFERENCES_KEY)})||"{}"),t=p.theme||"system",d=t==="dark"||(t==="system"&&matchMedia("(prefers-color-scheme: dark)").matches),r=document.documentElement;r.classList.toggle("dark",d);r.classList.toggle("text-large",!!p.largeText);r.classList.toggle("reduce-motion",!!p.reduceMotion);r.style.colorScheme=d?"dark":"light";var l=p.language||"auto";if(l==="auto"){l="en";var b=navigator.languages||[];for(var i=0;i<b.length;i++){var x=String(b[i]).toLowerCase().split("-")[0];if(x==="ka"||x==="ru"||x==="en"){l=x;break}}}r.lang=l}catch(e){}`;

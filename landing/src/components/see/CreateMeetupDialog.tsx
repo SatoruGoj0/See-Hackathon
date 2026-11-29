@@ -1,13 +1,14 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { ExternalLink, MapPin, Search, Sparkles } from "lucide-react";
+import { ExternalLink, MapPin, Search } from "lucide-react";
 import { useEffect, useMemo, useState } from "react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { api } from "@/lib/api";
-import { googleMapsUrl, MODE_LABEL, MODES, partnersQuery, type Mode, type PartnerVenue } from "@/lib/see";
+import { googleMapsUrl, MODES, partnersQuery, type Mode, type PartnerVenue } from "@/lib/see";
 import { cn } from "@/lib/utils";
 import { LIMITS } from "../../../shared/validation";
+import { useT } from "@/i18n";
 
 type PhotonFeature = {
   geometry?: { coordinates?: [number, number] };
@@ -83,6 +84,7 @@ export function CreateMeetupDialog({
   onCreated?: () => void;
 }) {
   const qc = useQueryClient();
+  const { t } = useT();
   const [title, setTitle] = useState("");
   const [description, setDescription] = useState("");
   const [intention, setIntention] = useState<Mode>(defaultIntention);
@@ -235,7 +237,7 @@ export function CreateMeetupDialog({
     onSuccess: async () => {
       await qc.invalidateQueries({ queryKey: ["meetups"] });
       if (spaceId) await qc.invalidateQueries({ queryKey: ["messages", spaceId] });
-      toast.success(spaceId ? "Meetup posted to Space chat!" : "IRL Meetup published!");
+      toast.success(spaceId ? t("create.postedSpace") : t("create.published"));
       setTitle("");
       setDescription("");
       setPartnerId(null);
@@ -247,7 +249,7 @@ export function CreateMeetupDialog({
       onOpenChange(false);
       onCreated?.();
     },
-    onError: (e) => toast.error(e instanceof Error ? e.message : "Could not create meetup"),
+    onError: (e) => toast.error(e instanceof Error ? e.message : t("create.failed")),
   });
 
   const canSubmit = title.trim().length > 0 && venueName.trim().length > 0 && !Number.isNaN(Date.parse(startsAt)) && !create.isPending;
@@ -255,6 +257,7 @@ export function CreateMeetupDialog({
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent
+        {...(spaceId ? {} : { "aria-describedby": undefined })}
         className={cn(
           "max-h-[calc(100dvh-2rem)] w-[calc(100%-2rem)] max-w-xl overflow-y-auto rounded-3xl bg-card p-5 sm:p-6",
           intention === "friendship" ? "theme-friendship" : "theme-collaboration",
@@ -262,13 +265,9 @@ export function CreateMeetupDialog({
       >
         <DialogHeader className="text-left">
           <DialogTitle className="font-display text-2xl">
-            {spaceId ? "Plan a Space Meetup" : "Create an IRL Meetup"}
+            {spaceId ? t("create.titleSpace") : t("create.titleFeed")}
           </DialogTitle>
-          <DialogDescription>
-            {spaceId
-              ? "Pick a Tbilisi partner spot or custom place and post it straight to your Space."
-              : "Host a 4–6 person micro-table in Tbilisi for friendship or collaboration."}
-          </DialogDescription>
+          {spaceId && <DialogDescription>{t("create.descSpace")}</DialogDescription>}
         </DialogHeader>
 
         <form
@@ -280,21 +279,21 @@ export function CreateMeetupDialog({
         >
           <div>
             <label htmlFor="meetup-title" className="block text-xs font-semibold uppercase tracking-wide text-muted-foreground">
-              Meetup title
+              {t("create.title")}
             </label>
             <input
               id="meetup-title"
               value={title}
               onChange={(e) => setTitle(e.target.value)}
               maxLength={LIMITS.meetupTitle}
-              placeholder={intention === "friendship" ? "Coffee & walk around Vera" : "Co-founder coffee & demo feedback"}
+              placeholder={intention === "friendship" ? t("create.titlePhFriend") : t("create.titlePhCollab")}
               className="mt-1.5 h-11 w-full rounded-2xl border border-input bg-background px-4 text-sm outline-hidden focus:border-accent"
             />
           </div>
 
           <div className="grid gap-3 sm:grid-cols-2">
             <div>
-              <span className="block text-xs font-semibold uppercase tracking-wide text-muted-foreground">Intention</span>
+              <span className="block text-xs font-semibold uppercase tracking-wide text-muted-foreground">{t("create.intention")}</span>
               <div className="mt-1.5 flex gap-2">
                 {MODES.map((m) => (
                   <button
@@ -312,14 +311,14 @@ export function CreateMeetupDialog({
                       spaceId && intention !== m && "opacity-40",
                     )}
                   >
-                    {MODE_LABEL[m]}
+                    {t(`mode.${m}`)}
                   </button>
                 ))}
               </div>
             </div>
 
             <div>
-              <span className="block text-xs font-semibold uppercase tracking-wide text-muted-foreground">Max seats (4–6)</span>
+              <span className="block text-xs font-semibold uppercase tracking-wide text-muted-foreground">{t("create.maxSeats")}</span>
               <div className="mt-1.5 flex gap-2">
                 {[4, 5, 6].map((n) => (
                   <button
@@ -331,7 +330,7 @@ export function CreateMeetupDialog({
                       maxSeats === n ? "bg-primary text-primary-foreground" : "bg-muted text-muted-foreground",
                     )}
                   >
-                    {n} seats
+                    {t("create.seats", { n })}
                   </button>
                 ))}
               </div>
@@ -340,7 +339,7 @@ export function CreateMeetupDialog({
 
           <div>
             <label htmlFor="meetup-when" className="block text-xs font-semibold uppercase tracking-wide text-muted-foreground">
-              Date & time
+              {t("create.when")}
             </label>
             <input
               id="meetup-when"
@@ -353,9 +352,8 @@ export function CreateMeetupDialog({
 
           {partnerSuggestions.length > 0 && (
             <div>
-              <p className="flex items-center gap-1.5 text-xs font-semibold uppercase tracking-wide text-primary">
-                <Sparkles className="h-3.5 w-3.5" strokeWidth={1.75} />
-                {spaceId ? "Recommended Tbilisi partners" : "Tbilisi partner venues"}
+              <p className="text-xs font-semibold uppercase tracking-wide text-primary">
+                {spaceId ? t("create.partnersSpace") : t("create.partnersFeed")}
               </p>
               <div className="mt-2 grid gap-2 sm:grid-cols-2">
                 {partnerSuggestions.slice(0, 4).map((p) => {
@@ -386,7 +384,7 @@ export function CreateMeetupDialog({
 
           <div>
             <label htmlFor="place-search" className="block text-xs font-semibold uppercase tracking-wide text-muted-foreground">
-              Search Tbilisi places (OpenStreetMap)
+              {t("create.search")}
             </label>
             <div className="relative mt-1.5">
               <Search className="pointer-events-none absolute left-3.5 top-3 h-4 w-4 text-muted-foreground" strokeWidth={1.75} />
@@ -394,11 +392,11 @@ export function CreateMeetupDialog({
                 id="place-search"
                 value={placeQuery}
                 onChange={(e) => setPlaceQuery(e.target.value)}
-                placeholder="Search cafe, park, coworking in Tbilisi…"
+                placeholder={t("create.searchPh")}
                 className="h-11 w-full rounded-2xl border border-input bg-background pl-10 pr-4 text-sm outline-hidden focus:border-accent"
               />
             </div>
-            {searchingPlaces && <p className="mt-1.5 text-xs text-muted-foreground">Searching places…</p>}
+            {searchingPlaces && <p className="mt-1.5 text-xs text-muted-foreground">{t("create.searching")}</p>}
             {places.length > 0 && (
               <div className="mt-1.5 divide-y divide-border rounded-2xl border border-border bg-background">
                 {places.map((p) => (
@@ -422,7 +420,7 @@ export function CreateMeetupDialog({
           <div className="grid gap-3 sm:grid-cols-2">
             <div>
               <label htmlFor="venue-name" className="block text-xs font-semibold uppercase tracking-wide text-muted-foreground">
-                Venue name
+                {t("create.venue")}
               </label>
               <input
                 id="venue-name"
@@ -432,20 +430,20 @@ export function CreateMeetupDialog({
                   setPartnerId(null);
                 }}
                 maxLength={LIMITS.meetupLocation}
-                placeholder="e.g. Stamba Cafe"
+                placeholder={t("create.venuePh")}
                 className="mt-1.5 h-11 w-full rounded-2xl border border-input bg-background px-4 text-sm outline-hidden focus:border-accent"
               />
             </div>
             <div>
               <label htmlFor="venue-district" className="block text-xs font-semibold uppercase tracking-wide text-muted-foreground">
-                District (optional)
+                {t("create.district")}
               </label>
               <input
                 id="venue-district"
                 value={district}
                 onChange={(e) => setDistrict(e.target.value)}
                 maxLength={LIMITS.meetupDistrict}
-                placeholder="e.g. Vera, Vake, Chugureti"
+                placeholder={t("create.districtPh")}
                 className="mt-1.5 h-11 w-full rounded-2xl border border-input bg-background px-4 text-sm outline-hidden focus:border-accent"
               />
             </div>
@@ -453,14 +451,14 @@ export function CreateMeetupDialog({
 
           <div>
             <label htmlFor="venue-address" className="block text-xs font-semibold uppercase tracking-wide text-muted-foreground">
-              Address (optional)
+              {t("create.address")}
             </label>
             <input
               id="venue-address"
               value={venueAddress}
               onChange={(e) => setVenueAddress(e.target.value)}
               maxLength={LIMITS.meetupAddress}
-              placeholder="Street address in Tbilisi"
+              placeholder={t("create.addressPh")}
               className="mt-1.5 h-11 w-full rounded-2xl border border-input bg-background px-4 text-sm outline-hidden focus:border-accent"
             />
           </div>
@@ -468,7 +466,7 @@ export function CreateMeetupDialog({
           {coords && (
             <div className="overflow-hidden rounded-2xl border border-border bg-background">
               <iframe
-                title="Venue map preview"
+                title={t("create.mapPreview")}
                 src={osmEmbedUrl(coords.lat, coords.lng)}
                 className="h-36 w-full border-0"
                 loading="lazy"
@@ -483,7 +481,7 @@ export function CreateMeetupDialog({
                   rel="noopener noreferrer"
                   className="inline-flex items-center gap-1 font-semibold text-primary hover:underline"
                 >
-                  Open in Google Maps <ExternalLink className="h-3 w-3" />
+                  {t("meetups.openMaps")} <ExternalLink className="h-3 w-3" />
                 </a>
               </div>
             </div>
@@ -491,7 +489,7 @@ export function CreateMeetupDialog({
 
           <div>
             <label htmlFor="meetup-desc" className="block text-xs font-semibold uppercase tracking-wide text-muted-foreground">
-              Note (optional)
+              {t("create.note")}
             </label>
             <textarea
               id="meetup-desc"
@@ -499,17 +497,17 @@ export function CreateMeetupDialog({
               onChange={(e) => setDescription(e.target.value)}
               maxLength={LIMITS.meetupDescription}
               rows={2}
-              placeholder="What's the plan?"
+              placeholder={t("create.notePh")}
               className="mt-1.5 w-full rounded-2xl border border-input bg-background p-3 text-sm outline-hidden focus:border-accent"
             />
           </div>
 
           <div className="flex justify-end gap-2 pt-2">
             <Button type="button" variant="ghost" onClick={() => onOpenChange(false)} className="h-11 rounded-full px-5">
-              Cancel
+              {t("common.cancel")}
             </Button>
             <Button type="submit" disabled={!canSubmit} className="h-11 rounded-full px-6 font-semibold">
-              {create.isPending ? "Creating…" : spaceId ? "Post Meetup" : "Create Meetup"}
+              {create.isPending ? t("create.creating") : spaceId ? t("create.post") : t("create.create")}
             </Button>
           </div>
         </form>

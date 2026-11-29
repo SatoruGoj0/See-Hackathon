@@ -10,6 +10,7 @@ import { type Mode } from "@/lib/see";
 import { OTHER_UNIVERSITY, UNIVERSITIES } from "@/lib/universities";
 import { cn } from "@/lib/utils";
 import { LIMITS, parseBirthDate } from "../../../shared/validation";
+import { useT } from "@/i18n";
 
 export const Route = createFileRoute("/_authenticated/onboarding")({
   beforeLoad: ({ context }) => {
@@ -29,6 +30,7 @@ export const Route = createFileRoute("/_authenticated/onboarding")({
 type Step = "check" | "intention" | "about";
 
 function Onboarding() {
+  const { t } = useT();
   const { me } = Route.useRouteContext();
   const navigate = useNavigate();
   const qc = useQueryClient();
@@ -72,7 +74,7 @@ function Onboarding() {
       await qc.invalidateQueries();
       navigate({ to: "/app" });
     },
-    onError: (e) => toast.error(e instanceof Error ? e.message : "Couldn't save"),
+    onError: (e) => toast.error(e instanceof Error ? e.message : t("common.couldntSave")),
   });
 
   const stepNumber: Record<Step, number> = { check: 1, intention: 2, about: 3 };
@@ -84,32 +86,36 @@ function Onboarding() {
       <div className="mx-auto flex min-h-screen max-w-lg flex-col px-6 py-6">
         <div className="grid grid-cols-[44px_1fr_44px] items-center">
           {step !== "check" ? (
-            <button onClick={back} aria-label="Back" className="inline-flex h-11 w-11 items-center justify-center rounded-full hover:bg-muted">
+            <button onClick={back} aria-label={t("common.back")} className="inline-flex h-11 w-11 items-center justify-center rounded-full hover:bg-muted">
               <ChevronLeft strokeWidth={1.5} />
             </button>
           ) : <span />}
           <Logo className="mx-auto h-8 text-brand" />
         </div>
         <div className="mt-6 flex justify-between text-xs font-medium text-muted-foreground">
-          <span>Step {stepNumber[step]} of 3</span>
-          <span>About a minute</span>
+          <span>{t("onboarding.step", { n: stepNumber[step] })}</span>
+          <span>{t("onboarding.aboutMinute")}</span>
         </div>
         <div className="mt-2 h-1.5 rounded-full bg-muted">
           <div className="h-full rounded-full bg-accent transition-all duration-300" style={{ width: `${progress}%` }} />
         </div>
 
         {step === "check" && (
-          <section className="mt-10 flex flex-1 flex-col">
-            <h1 className="text-3xl font-semibold">Quick check</h1>
-            <p className="mt-2 text-muted-foreground">Hi {me.display_name.split(" ")[0]}, just two things before we find your Space.</p>
-            <label htmlFor="birth-date" className="mt-8 text-sm font-semibold">Date of birth</label>
+          <section className="animate-enter mt-10 flex flex-1 flex-col">
+            <h1 className="text-3xl font-semibold">{t("onboarding.checkTitle")}</h1>
+            <p className="mt-2 text-muted-foreground">{t("onboarding.checkText", { name: me.display_name.split(" ")[0] ?? "" })}</p>
+            <label htmlFor="birth-date" className="mt-8 text-sm font-semibold">{t("onboarding.birthDate")}</label>
             <input id="birth-date" type="date" value={birthDate} max={latestBirthDate} onChange={(e) => setBirthDate(e.target.value)}
               className="mt-2 h-14 rounded-2xl border border-input bg-card px-4 text-base outline-hidden focus:border-accent" />
-            {birthDate && !birth.ok && <p className="mt-2 text-sm text-destructive">{birth.error}.</p>}
+            {birthDate && !birth.ok && (
+              <p className="mt-2 text-sm text-destructive">
+                {birth.error.includes(String(LIMITS.ageMin)) ? t("onboarding.tooYoung", { n: LIMITS.ageMin }) : t("onboarding.badDate")}
+              </p>
+            )}
 
-            <p className="mt-8 text-sm font-semibold">Are you a university student?</p>
+            <p className="mt-8 text-sm font-semibold">{t("onboarding.student")}</p>
             <div role="radiogroup" className="mt-3 grid grid-cols-2 gap-3">
-              {[{ v: true, l: "Yes" }, { v: false, l: "No" }].map((o) => (
+              {[{ v: true, l: t("common.yes") }, { v: false, l: t("common.no") }].map((o) => (
                 <button key={o.l} role="radio" aria-checked={student === o.v} onClick={() => setStudent(o.v)}
                   className={cn("h-14 rounded-2xl border text-base font-semibold transition-colors", student === o.v ? "border-accent bg-tint text-foreground" : "border-input bg-card")}>
                   {o.l}
@@ -118,37 +124,37 @@ function Onboarding() {
             </div>
             {student && (
               <div className="mt-6">
-                <label htmlFor="uni-search" className="flex items-center gap-2 text-sm font-semibold"><GraduationCap className="h-4 w-4" strokeWidth={1.5} /> Select your university</label>
-                <input id="uni-search" value={uniSearch} onChange={(e) => setUniSearch(e.target.value)} placeholder="Search universities"
+                <label htmlFor="uni-search" className="flex items-center gap-2 text-sm font-semibold"><GraduationCap className="h-4 w-4" strokeWidth={1.5} /> {t("onboarding.selectUni")}</label>
+                <input id="uni-search" value={uniSearch} onChange={(e) => setUniSearch(e.target.value)} placeholder={t("onboarding.searchUni")}
                   className="mt-2 h-12 w-full rounded-2xl border border-input bg-card px-4 outline-hidden focus:border-accent" />
                 <div className="mt-2 max-h-56 overflow-auto rounded-2xl border border-input bg-card">
                   {UNIVERSITIES.filter((u) => u.toLowerCase().includes(uniSearch.toLowerCase())).map((u) => (
                     <button key={u} onClick={() => setUni(u)} className="flex w-full items-center justify-between px-4 py-3 text-left text-sm hover:bg-muted">
-                      <span>{u}</span>{uni === u && <Check className="h-4 w-4 text-accent" strokeWidth={2} />}
+                      <span>{u === OTHER_UNIVERSITY ? t("onboarding.otherUni") : u}</span>{uni === u && <Check className="h-4 w-4 text-accent" strokeWidth={2} />}
                     </button>
                   ))}
-                  {UNIVERSITIES.every((u) => !u.toLowerCase().includes(uniSearch.toLowerCase())) && <p className="px-4 py-3 text-sm text-muted-foreground">No universities found.</p>}
+                  {UNIVERSITIES.every((u) => !u.toLowerCase().includes(uniSearch.toLowerCase())) && <p className="px-4 py-3 text-sm text-muted-foreground">{t("onboarding.noUni")}</p>}
                 </div>
                 {uni !== OTHER_UNIVERSITY && (
                   <span className="mt-3 inline-flex items-center gap-1.5 rounded-full bg-tint px-3 py-1.5 text-sm font-semibold text-accent">
-                    Student
+                    {t("onboarding.studentBadge")}
                   </span>
                 )}
               </div>
             )}
             <div className="flex-1" />
-            <button disabled={!checkValid} onClick={() => setStep("intention")} className="mt-10 h-14 rounded-full bg-primary font-semibold text-primary-foreground disabled:opacity-40">Continue</button>
+            <button disabled={!checkValid} onClick={() => setStep("intention")} className="mt-10 h-14 rounded-full bg-primary font-semibold text-primary-foreground disabled:opacity-40">{t("common.continue")}</button>
           </section>
         )}
 
         {step === "intention" && (
-          <section className="mt-10 flex flex-1 flex-col">
-            <h1 className="text-3xl font-semibold">What brings you to SEE?</h1>
-            <p className="mt-2 text-muted-foreground">Choose one or both. You'll get a feed and a Space for each.</p>
+          <section className="animate-enter mt-10 flex flex-1 flex-col">
+            <h1 className="text-3xl font-semibold">{t("onboarding.intentTitle")}</h1>
+            <p className="mt-2 text-muted-foreground">{t("onboarding.intentText")}</p>
             <div className="mt-8 space-y-4">
               {([
-                { m: "friendship", icon: HeartHandshake, title: "Friendship", desc: "Meet people to explore, share hobbies and build a circle.", pills: ["Coffee walks", "Games", "Language exchange"], cls: "border-friend bg-friend-tint", txt: "text-friend" },
-                { m: "collaboration", icon: Lightbulb, title: "Collaboration", desc: "Find people with complementary skills to build something.", pills: ["Side projects", "Hackathons", "Skill swaps"], cls: "border-collab bg-collab-tint", txt: "text-collab" },
+                { m: "friendship", icon: HeartHandshake, title: t("mode.friendship"), desc: t("onboarding.friendDesc"), pills: t("onboarding.friendPills").split("|"), cls: "border-friend bg-friend-tint", txt: "text-friend" },
+                { m: "collaboration", icon: Lightbulb, title: t("mode.collaboration"), desc: t("onboarding.collabDesc"), pills: t("onboarding.collabPills").split("|"), cls: "border-collab bg-collab-tint", txt: "text-collab" },
               ] as const).map((o) => {
                 const on = intentions.includes(o.m);
                 return (
@@ -171,33 +177,33 @@ function Onboarding() {
               })}
             </div>
             <div className="flex-1" />
-            <button disabled={intentions.length === 0} onClick={() => setStep("about")} className="mt-10 h-14 rounded-full bg-primary font-semibold text-primary-foreground disabled:opacity-40">Continue</button>
+            <button disabled={intentions.length === 0} onClick={() => setStep("about")} className="mt-10 h-14 rounded-full bg-primary font-semibold text-primary-foreground disabled:opacity-40">{t("common.continue")}</button>
           </section>
         )}
 
         {step === "about" && (
-          <section className="mt-10 flex flex-1 flex-col">
-            <h1 className="text-3xl font-semibold">A bit about you</h1>
-            <p className="mt-2 text-muted-foreground">All optional. You can change it later in your profile.</p>
+          <section className="animate-enter mt-10 flex flex-1 flex-col">
+            <h1 className="text-3xl font-semibold">{t("onboarding.aboutTitle")}</h1>
+            <p className="mt-2 text-muted-foreground">{t("onboarding.aboutText")}</p>
 
             <InterestInput value={interests} onChange={setInterests} className="mt-8" />
 
-            <label htmlFor="city" className="mt-8 text-sm font-semibold">City</label>
+            <label htmlFor="city" className="mt-8 text-sm font-semibold">{t("common.city")}</label>
             <input id="city" autoComplete="address-level2" maxLength={LIMITS.city} value={city} onChange={(e) => setCity(e.target.value)}
               className="mt-2 h-14 rounded-2xl border border-input bg-card px-4 text-base outline-hidden focus:border-accent" />
 
-            <label htmlFor="intro" className="mt-8 text-sm font-semibold">Intro</label>
-            <p id="intro-hint" className="mt-1 text-sm text-muted-foreground">We'll post it as your first message in each Space you join.</p>
+            <label htmlFor="intro" className="mt-8 text-sm font-semibold">{t("onboarding.intro")}</label>
+            <p id="intro-hint" className="mt-1 text-sm text-muted-foreground">{t("onboarding.introHint")}</p>
             <textarea id="intro" aria-describedby="intro-hint" value={intro} onChange={(e) => setIntro(e.target.value.slice(0, LIMITS.bio))} rows={4}
-              placeholder="Hi! I'm into film photography and long walks."
+              placeholder={t("onboarding.introPlaceholder")}
               className="mt-2 rounded-2xl border border-input bg-card p-4 text-base outline-hidden focus:border-accent" />
             <p className="mt-1 text-right text-xs text-muted-foreground">{intro.length}/{LIMITS.bio}</p>
 
             <div className="flex-1" />
             <button disabled={save.isPending} onClick={() => save.mutate(false)} className="mt-10 h-14 rounded-full bg-primary font-semibold text-primary-foreground disabled:opacity-40">
-              {save.isPending ? "Finding your Space…" : "Find my Space"}
+              {save.isPending ? t("onboarding.finding") : t("onboarding.find")}
             </button>
-            <button disabled={save.isPending} onClick={() => save.mutate(true)} className="mt-3 h-12 rounded-full font-semibold text-muted-foreground hover:text-foreground">Skip for now</button>
+            <button disabled={save.isPending} onClick={() => save.mutate(true)} className="mt-3 h-12 rounded-full font-semibold text-muted-foreground hover:text-foreground">{t("onboarding.skip")}</button>
           </section>
         )}
       </div>

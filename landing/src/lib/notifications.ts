@@ -2,6 +2,7 @@
 // Kept free of React and the browser, so it can be tested on its own.
 import type { NotificationSettings } from "../../shared/validation";
 import type { UnreadSpace } from "./see";
+import { translate, type Lang } from "../i18n";
 
 export type PendingNotification = { spaceId: string; title: string; body: string };
 
@@ -19,6 +20,7 @@ export function pickNotifications(
   spaces: UnreadSpace[],
   settings: Pick<NotificationSettings, "notify_messages" | "notify_meetups" | "notify_spaces">,
   watchingSpaceId: string | null,
+  lang: Lang = "en",
 ): PendingNotification[] {
   if (!before) return [];
   const out: PendingNotification[] = [];
@@ -27,7 +29,7 @@ export function pickNotifications(
     if (!before.has(s.space_id)) {
       // Meetup chats are joined by going to a meetup, so they aren't news.
       if (s.kind === "group" && settings.notify_spaces) {
-        out.push({ spaceId: s.space_id, title: `You're in a new Space: ${s.name}`, body: "Say hello to the group." });
+        out.push({ spaceId: s.space_id, title: translate(lang, "notify.newSpace", { name: s.name }), body: translate(lang, "notify.sayHello") });
       }
       continue;
     }
@@ -35,7 +37,7 @@ export function pickNotifications(
     const isMeetup = s.last_kind === "meetup";
     if (isMeetup ? !settings.notify_meetups : !settings.notify_messages) continue;
     const who = s.last_author ?? "SEE Guide";
-    out.push({ spaceId: s.space_id, title: s.name, body: isMeetup ? `${who} planned a meetup` : `${who}: ${s.last_body ?? ""}` });
+    out.push({ spaceId: s.space_id, title: s.name, body: isMeetup ? translate(lang, "chat.plannedMeetup", { name: who }) : `${who}: ${s.last_body ?? ""}` });
   }
   return out;
 }

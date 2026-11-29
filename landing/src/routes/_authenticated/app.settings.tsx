@@ -10,46 +10,65 @@ import { meQuery, type Me } from "@/lib/see";
 import { browserNotificationsSupported } from "@/lib/use-notifications";
 import { cn } from "@/lib/utils";
 import { LIMITS, type NotificationSettings } from "../../../shared/validation";
+import { useT } from "@/i18n";
+import { LANG_NAMES, LANGS } from "@/i18n";
 
 export const Route = createFileRoute("/_authenticated/app/settings")({
   head: () => ({ meta: [{ title: "Settings | SEE" }, { name: "robots", content: "noindex" }] }),
   component: SettingsPage,
 });
 
-const THEMES: { value: Theme; label: string; icon: typeof Sun }[] = [
-  { value: "system", label: "System", icon: Monitor },
-  { value: "light", label: "Light", icon: Sun },
-  { value: "dark", label: "Dark", icon: Moon },
+const THEMES: { value: Theme; label: "settings.system" | "settings.light" | "settings.dark"; icon: typeof Sun }[] = [
+  { value: "system", label: "settings.system", icon: Monitor },
+  { value: "light", label: "settings.light", icon: Sun },
+  { value: "dark", label: "settings.dark", icon: Moon },
 ];
 
 function SettingsPage() {
+  const { t, lang } = useT();
   const { me: signedIn } = Route.useRouteContext();
   const { data: me = signedIn } = useQuery(meQuery());
   const prefs = usePreferences();
 
   return (
     <div className="max-w-xl">
-      <h1 className="text-3xl font-semibold">Settings</h1>
+      <h1 className="text-3xl font-semibold">{t("settings.title")}</h1>
 
-      <Section title="Appearance" note="Saved on this device.">
-        <div role="radiogroup" aria-label="Theme" className="grid grid-cols-3 gap-2">
-          {THEMES.map((t) => (
-            <button key={t.value} role="radio" aria-checked={prefs.theme === t.value} onClick={() => setPreferences({ theme: t.value })}
+      <Section title={t("settings.languageSection")} note={t("settings.thisDevice")}>
+        <label className="block text-sm font-medium">
+          {t("settings.appLanguage")}
+          <select value={prefs.language} onChange={(e) => setPreferences({ language: e.target.value as typeof prefs.language })}
+            className="mt-2 h-12 w-full rounded-2xl border border-input bg-card px-4 outline-hidden focus:border-accent">
+            <option value="auto">{t("settings.languageAuto")}</option>
+            {LANGS.map((l) => <option key={l} value={l}>{LANG_NAMES[l]}</option>)}
+          </select>
+        </label>
+        <Toggle id="auto-translate-chat" label={t("settings.autoChat")}
+          checked={prefs.autoTranslateChat} onChange={(v) => setPreferences({ autoTranslateChat: v })} />
+        <Toggle id="auto-translate-feed" label={t("settings.autoFeed")}
+          checked={prefs.autoTranslateFeed} onChange={(v) => setPreferences({ autoTranslateFeed: v })} />
+        <p className="text-sm text-muted-foreground">{t("settings.translateHint", { lang: LANG_NAMES[lang] })}</p>
+      </Section>
+
+      <Section title={t("settings.appearance")} note={t("settings.thisDevice")}>
+        <div role="radiogroup" aria-label={t("settings.theme")} className="grid grid-cols-3 gap-2">
+          {THEMES.map((theme) => (
+            <button key={theme.value} role="radio" aria-checked={prefs.theme === theme.value} onClick={() => setPreferences({ theme: theme.value })}
               className={cn("flex h-20 flex-col items-center justify-center gap-1.5 rounded-2xl border text-sm font-semibold transition-colors",
-                prefs.theme === t.value ? "border-primary bg-tint text-primary" : "border-border bg-card text-muted-foreground hover:text-foreground")}>
-              <t.icon className="h-5 w-5" strokeWidth={1.5} />
-              {t.label}
+                prefs.theme === theme.value ? "border-primary bg-tint text-primary" : "border-border bg-card text-muted-foreground hover:text-foreground")}>
+              <theme.icon className="h-5 w-5" strokeWidth={1.5} />
+              {t(theme.label)}
             </button>
           ))}
         </div>
-        <Toggle id="large-text" label="Larger text" checked={prefs.largeText} onChange={(v) => setPreferences({ largeText: v })} />
-        <Toggle id="reduce-motion" label="Reduce motion" hint="Turns off animations and transitions."
+        <Toggle id="large-text" label={t("settings.largeText")} checked={prefs.largeText} onChange={(v) => setPreferences({ largeText: v })} />
+        <Toggle id="reduce-motion" label={t("settings.reduceMotion")} hint={t("settings.reduceMotionHint")}
           checked={prefs.reduceMotion} onChange={(v) => setPreferences({ reduceMotion: v })} />
       </Section>
 
-      <Section title="Chat" note="Saved on this device.">
-        <Toggle id="enter-to-send" label="Enter sends the message"
-          hint={prefs.enterToSend ? "Shift+Enter adds a new line." : "Enter adds a new line, Ctrl+Enter (⌘+Enter on Mac) sends."}
+      <Section title={t("settings.chat")} note={t("settings.thisDevice")}>
+        <Toggle id="enter-to-send" label={t("settings.enterToSend")}
+          hint={prefs.enterToSend ? t("settings.enterHintOn") : t("settings.enterHintOff")}
           checked={prefs.enterToSend} onChange={(v) => setPreferences({ enterToSend: v })} />
       </Section>
 
@@ -60,6 +79,7 @@ function SettingsPage() {
 }
 
 function NotificationsSection({ me }: { me: Me }) {
+  const { t } = useT();
   const qc = useQueryClient();
   const prefs = usePreferences();
   const supported = browserNotificationsSupported();
@@ -75,7 +95,7 @@ function NotificationsSection({ me }: { me: Me }) {
     },
     onError: (e, _patch, ctx) => {
       if (ctx?.before) qc.setQueryData(["me"], ctx.before);
-      toast.error(e instanceof Error ? e.message : "Couldn't save");
+      toast.error(e instanceof Error ? e.message : t("common.couldntSave"));
     },
   });
   const set = (key: keyof NotificationSettings) => (value: boolean) => save.mutate({ [key]: value });
@@ -86,39 +106,40 @@ function NotificationsSection({ me }: { me: Me }) {
     setPermission(result);
     if (result === "granted") {
       setPreferences({ browserNotifications: true });
-      new Notification("Notifications are on", { body: "You'll hear about new messages while SEE is open.", icon: "/apple-touch-icon.png" });
+      new Notification(t("settings.notifyOnTitle"), { body: t("settings.notifyOnBody"), icon: "/apple-touch-icon.png" });
     } else {
-      toast.error("Your browser blocked notifications for SEE. Allow them in the browser's site settings.");
+      toast.error(t("settings.notifyBlocked"));
     }
   }
 
   return (
-    <Section title="Notifications">
-      <Toggle id="browser-notifications" label="Notifications on this device"
+    <Section title={t("settings.notifications")}>
+      <Toggle id="browser-notifications" label={t("settings.deviceNotifications")}
         hint={!supported
-          ? "This browser doesn't support notifications."
+          ? t("settings.notSupported")
           : permission === "denied"
-            ? "Blocked by the browser. Allow notifications for this site in its settings, then turn this on."
-            : "Pop-ups while SEE is open in a tab, even in the background."}
+            ? t("settings.blocked")
+            : t("settings.popupsHint")}
         disabled={!supported}
         checked={supported && prefs.browserNotifications && permission === "granted"}
         onChange={(v) => void toggleBrowser(v)} />
 
-      <p className="pt-2 text-sm font-semibold">Notify me about</p>
-      <Toggle id="notify-messages" label="New messages in my Spaces" checked={me.notify_messages} onChange={set("notify_messages")} />
-      <Toggle id="notify-meetups" label="Meetups planned in my Spaces" checked={me.notify_meetups} onChange={set("notify_meetups")} />
-      <Toggle id="notify-spaces" label="Being matched into a new Space" checked={me.notify_spaces} onChange={set("notify_spaces")} />
+      <p className="pt-2 text-sm font-semibold">{t("settings.notifyAbout")}</p>
+      <Toggle id="notify-messages" label={t("settings.notifyMessages")} checked={me.notify_messages} onChange={set("notify_messages")} />
+      <Toggle id="notify-meetups" label={t("settings.notifyMeetups")} checked={me.notify_meetups} onChange={set("notify_meetups")} />
+      <Toggle id="notify-spaces" label={t("settings.notifySpaces")} checked={me.notify_spaces} onChange={set("notify_spaces")} />
 
-      <p className="pt-2 text-sm font-semibold">Email</p>
-      {!me.email_verified && <p className="text-sm text-muted-foreground">Confirm your email to get these.</p>}
-      <Toggle id="email-new-space" label="When I'm matched into a new Space" checked={me.email_new_space} onChange={set("email_new_space")} disabled={!me.email_verified} />
-      <Toggle id="email-digest" label="Daily summary of unread messages" hint="Only on days with messages you haven't read for 2 hours."
+      <p className="pt-2 text-sm font-semibold">{t("settings.email")}</p>
+      {!me.email_verified && <p className="text-sm text-muted-foreground">{t("settings.confirmFirst")}</p>}
+      <Toggle id="email-new-space" label={t("settings.emailNewSpace")} checked={me.email_new_space} onChange={set("email_new_space")} disabled={!me.email_verified} />
+      <Toggle id="email-digest" label={t("settings.emailDigest")} hint={t("settings.emailDigestHint")}
         checked={me.email_digest} onChange={set("email_digest")} disabled={!me.email_verified} />
     </Section>
   );
 }
 
 function AccountSection({ me }: { me: Me }) {
+  const { t } = useT();
   const qc = useQueryClient();
   const [current, setCurrent] = useState("");
   const [next, setNext] = useState("");
@@ -128,48 +149,48 @@ function AccountSection({ me }: { me: Me }) {
       setCurrent("");
       setNext("");
       await qc.invalidateQueries({ queryKey: ["me"] });
-      toast.success(me.has_password ? "Password changed. Other devices were signed out." : "Password set. You can now sign in with your email too.");
+      toast.success(me.has_password ? t("settings.passwordChanged") : t("settings.passwordSet"));
     },
-    onError: (e) => toast.error(e instanceof Error ? e.message : "Couldn't change the password"),
+    onError: (e) => toast.error(e instanceof Error ? e.message : t("settings.passwordFailed")),
   });
   const others = useMutation({
     mutationFn: () => api<{ ended: number }>("/me/sessions/revoke-others", { method: "POST" }),
-    onSuccess: (r) => toast.success(r.ended ? `Signed out on ${r.ended} other ${r.ended === 1 ? "device" : "devices"}` : "No other devices were signed in"),
-    onError: (e) => toast.error(e instanceof Error ? e.message : "Couldn't sign out other devices"),
+    onSuccess: (r) => toast.success(r.ended ? t("settings.signedOutOthers", { count: r.ended }) : t("settings.noOtherDevices")),
+    onError: (e) => toast.error(e instanceof Error ? e.message : t("settings.signOutFailed")),
   });
   const input = "mt-2 h-12 w-full rounded-2xl border border-input bg-card px-4 outline-hidden focus:border-accent";
 
   return (
-    <Section title="Account">
+    <Section title={t("settings.account")}>
       <p className="text-sm text-muted-foreground">
-        Signed in as <span className="font-semibold text-foreground">{me.email}</span>
-        {me.has_google && " · Google connected"}
+        {t("settings.signedInAs")} <span className="font-semibold text-foreground">{me.email}</span>
+        {me.has_google && ` · ${t("settings.googleConnected")}`}
       </p>
       <form onSubmit={(e) => { e.preventDefault(); change.mutate(); }} className="space-y-3">
-        <p className="text-sm font-semibold">{me.has_password ? "Change password" : "Add a password"}</p>
+        <p className="text-sm font-semibold">{me.has_password ? t("settings.changePassword") : t("settings.addPasswordTitle")}</p>
         {me.has_password && (
-          <label className="block text-sm">Current password
+          <label className="block text-sm">{t("settings.currentPassword")}
             <input type="password" autoComplete="current-password" value={current} onChange={(e) => setCurrent(e.target.value)} className={input} />
           </label>
         )}
-        <label className="block text-sm">New password
+        <label className="block text-sm">{t("resetPage.newPassword")}
           <input type="password" autoComplete="new-password" minLength={LIMITS.passwordMin} maxLength={LIMITS.passwordMax}
             value={next} onChange={(e) => setNext(e.target.value)} className={input} />
         </label>
-        <p className="text-xs text-muted-foreground">At least {LIMITS.passwordMin} characters.</p>
+        <p className="text-xs text-muted-foreground">{t("common.passwordHint", { n: LIMITS.passwordMin })}</p>
         <button disabled={change.isPending || next.length < LIMITS.passwordMin || (me.has_password && !current)}
           className="h-11 rounded-full bg-primary px-5 text-sm font-semibold text-primary-foreground disabled:opacity-40">
-          {change.isPending ? "Saving…" : me.has_password ? "Change password" : "Add password"}
+          {change.isPending ? t("common.saving") : me.has_password ? t("settings.changePassword") : t("settings.addPassword")}
         </button>
       </form>
       <div className="flex flex-wrap items-center justify-between gap-3 border-t border-border pt-4">
         <div>
-          <p className="text-sm font-semibold">Sign out on other devices</p>
-          <p className="text-sm text-muted-foreground">Every other browser and phone. This one stays signed in.</p>
+          <p className="text-sm font-semibold">{t("settings.signOutOthersTitle")}</p>
+          <p className="text-sm text-muted-foreground">{t("settings.signOutOthersText")}</p>
         </div>
         <button onClick={() => others.mutate()} disabled={others.isPending}
           className="h-11 rounded-full border border-border px-5 text-sm font-semibold hover:bg-muted disabled:opacity-50">
-          {others.isPending ? "Signing out…" : "Sign out others"}
+          {others.isPending ? t("settings.signingOut") : t("settings.signOutOthers")}
         </button>
       </div>
     </Section>
