@@ -1,6 +1,6 @@
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
-import { Calendar, CheckCircle2, ExternalLink, MapPin, Sparkles, Users } from "lucide-react";
+import { Calendar, CheckCircle2, ExternalLink, MapPin, Users } from "lucide-react";
 import { toast } from "sonner";
 import { PersonAvatar } from "@/components/see/PersonAvatar";
 import { Button } from "@/components/ui/button";
@@ -76,8 +76,8 @@ export function MeetupCard({
             {t(`mode.${meetup.intention}`)}
           </span>
           {meetup.partner_id && (
-            <span className="inline-flex items-center gap-1 rounded-full bg-tint px-2.5 py-0.5 text-xs font-semibold text-primary">
-              <Sparkles className="h-3 w-3" strokeWidth={1.75} /> {t("meetups.partner")}
+            <span className="rounded-full bg-tint px-2.5 py-0.5 text-xs font-semibold text-primary">
+              {t("meetups.partner")}
             </span>
           )}
           <span className="text-xs font-medium text-muted-foreground">
@@ -91,9 +91,8 @@ export function MeetupCard({
           )}
         >
           <Users className="h-3 w-3" strokeWidth={1.75} />
-          {t("meetups.goingOf", { going: meetup.attendee_count, max: meetup.max_seats })} ·{" "}
           {meetup.seats_left > 0
-            ? t("meetups.seatsLeft", { count: meetup.seats_left })
+            ? t("meetups.goingOf", { going: meetup.attendee_count, max: meetup.max_seats })
             : t("meetups.full")}
         </span>
       </div>

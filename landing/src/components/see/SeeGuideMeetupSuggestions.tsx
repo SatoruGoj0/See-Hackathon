@@ -1,6 +1,6 @@
 import { keepPreviousData, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useRef, useState } from "react";
-import { Calendar, CalendarCheck, ExternalLink, MapPin, RefreshCw, Sparkle } from "lucide-react";
+import { Calendar, CalendarCheck, ExternalLink, MapPin, RefreshCw } from "lucide-react";
 import { toast } from "sonner";
 import type { MeetupPrefill } from "@/components/see/CreateMeetupDialog";
 import { Button } from "@/components/ui/button";
@@ -88,8 +88,8 @@ export function SeeGuideMeetupSuggestions({
     <div className="rounded-3xl border border-border bg-tint/50 p-4">
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div>
-          <p className="flex items-center gap-1.5 text-xs font-semibold uppercase tracking-widest text-primary">
-            <Sparkle className="h-3.5 w-3.5" strokeWidth={1.75} /> {t("ideas.title")}
+          <p className="text-xs font-semibold uppercase tracking-widest text-primary">
+            {t("ideas.title")}
           </p>
           {hooks.length > 0 && (
             <p className="mt-0.5 text-xs text-muted-foreground">

@@ -1,5 +1,5 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { ExternalLink, MapPin, Search, Sparkles } from "lucide-react";
+import { ExternalLink, MapPin, Search } from "lucide-react";
 import { useEffect, useMemo, useState } from "react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
@@ -257,6 +257,7 @@ export function CreateMeetupDialog({
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent
+        {...(spaceId ? {} : { "aria-describedby": undefined })}
         className={cn(
           "max-h-[calc(100dvh-2rem)] w-[calc(100%-2rem)] max-w-xl overflow-y-auto rounded-3xl bg-card p-5 sm:p-6",
           intention === "friendship" ? "theme-friendship" : "theme-collaboration",
@@ -266,11 +267,7 @@ export function CreateMeetupDialog({
           <DialogTitle className="font-display text-2xl">
             {spaceId ? t("create.titleSpace") : t("create.titleFeed")}
           </DialogTitle>
-          <DialogDescription>
-            {spaceId
-              ? t("create.descSpace")
-              : t("create.descFeed")}
-          </DialogDescription>
+          {spaceId && <DialogDescription>{t("create.descSpace")}</DialogDescription>}
         </DialogHeader>
 
         <form
@@ -355,8 +352,7 @@ export function CreateMeetupDialog({
 
           {partnerSuggestions.length > 0 && (
             <div>
-              <p className="flex items-center gap-1.5 text-xs font-semibold uppercase tracking-wide text-primary">
-                <Sparkles className="h-3.5 w-3.5" strokeWidth={1.75} />
+              <p className="text-xs font-semibold uppercase tracking-wide text-primary">
                 {spaceId ? t("create.partnersSpace") : t("create.partnersFeed")}
               </p>
               <div className="mt-2 grid gap-2 sm:grid-cols-2">

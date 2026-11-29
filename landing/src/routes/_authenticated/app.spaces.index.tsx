@@ -2,7 +2,7 @@ import { createFileRoute, Link, useNavigate } from "@tanstack/react-router";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
 import { toast } from "sonner";
-import { Clock, HeartHandshake, Lightbulb, Loader2, RefreshCw, Sparkles, Users } from "lucide-react";
+import { HeartHandshake, Lightbulb, Loader2 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { api } from "@/lib/api";
 import { mySpacesQuery, notificationsQuery, type MatchRequestResponse, type Mode } from "@/lib/see";
@@ -65,7 +65,7 @@ function Spaces() {
       {findMatch.isPending ? (
         <><Loader2 className="h-4 w-4 animate-spin" /><span>{t("spaces.finding")}</span></>
       ) : (
-        <><Sparkles className="h-4 w-4" strokeWidth={1.75} /><span>{t("spaces.findMatch")}</span></>
+        <span>{t("spaces.findMatch")}</span>
       )}
     </Button>
   );
@@ -79,20 +79,15 @@ function Spaces() {
 
       {queued && (
         <div role="status" className="mt-5 flex flex-col justify-between gap-4 rounded-3xl border border-border bg-card p-5 sm:flex-row sm:items-center">
-          <div className="flex items-start gap-3">
-            <div className="mt-0.5 flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-tint text-primary">
-              <Clock className="h-4 w-4" strokeWidth={1.75} />
-            </div>
-            <div>
-              <p className="text-sm font-semibold">{t("spaces.poolTitle")}</p>
-              <p className="mt-0.5 text-sm text-muted-foreground">{t("spaces.poolText")}</p>
-            </div>
+          <div>
+            <p className="text-sm font-semibold">{t("spaces.poolTitle")}</p>
+            <p className="mt-0.5 text-sm text-muted-foreground">{t("spaces.poolText")}</p>
           </div>
           <Button type="button" variant="outline" onClick={() => findMatch.mutate()} disabled={findMatch.isPending} className="shrink-0 rounded-full">
             {findMatch.isPending ? (
               <><Loader2 className="h-4 w-4 animate-spin" /><span>{t("spaces.finding")}</span></>
             ) : (
-              <><RefreshCw className="h-4 w-4" strokeWidth={1.75} /><span>{t("spaces.tryAgain")}</span></>
+              <span>{t("spaces.tryAgain")}</span>
             )}
           </Button>
         </div>
@@ -123,7 +118,7 @@ function Spaces() {
               <h2 className="mt-3 text-2xl font-semibold">{s.name}</h2>
               <p className="mt-2 text-sm text-foreground/75">{s.description}</p>
               <div className="mt-5 flex items-center justify-between gap-3">
-                <p className="inline-flex items-center gap-1.5 text-sm font-semibold"><Users className="h-4 w-4" strokeWidth={1.5} /> {t("spaces.members", { count: s.member_count ?? 1 })}</p>
+                <p className="text-sm font-semibold">{t("spaces.members", { count: s.member_count ?? 1 })}</p>
                 {unreadIn(s.id) > 0 && (
                   <span className="rounded-full bg-primary px-2.5 py-0.5 text-xs font-semibold text-primary-foreground">{t("spaces.new", { count: unreadIn(s.id) })}</span>
                 )}

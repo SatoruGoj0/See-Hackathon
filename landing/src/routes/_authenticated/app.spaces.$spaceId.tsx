@@ -437,8 +437,8 @@ function GuideTab({
         <SeeGuideMeetupSuggestions spaceId={spaceId} onCustomize={(prefill) => onPlanMeetup(prefill)} onScheduled={() => setIdeas(false)} />
       ) : (
         <div className="flex flex-col gap-2">
-          <button onClick={() => setIdeas(true)} className="inline-flex h-11 items-center justify-center gap-2 rounded-full border border-border bg-card text-sm font-semibold text-primary hover:bg-muted">
-            <Sparkle className="h-4 w-4" strokeWidth={1.75} /> {t("guide.ideas")}
+          <button onClick={() => setIdeas(true)} className="h-11 rounded-full border border-border bg-card text-sm font-semibold text-primary hover:bg-muted">
+            {t("guide.ideas")}
           </button>
           <button onClick={() => onPlanMeetup(null)} className="h-11 rounded-full text-sm font-semibold text-muted-foreground hover:bg-muted hover:text-foreground">
             {t("guide.planOwn")}
@@ -455,8 +455,8 @@ function MeetupsTab({ spaceId, onPlanMeetup }: { spaceId: string; onPlanMeetup: 
   const items = meetups.data?.items ?? [];
   return (
     <div className="space-y-3">
-      <button onClick={onPlanMeetup} className="inline-flex h-11 w-full items-center justify-center gap-2 rounded-full bg-primary text-sm font-semibold text-primary-foreground">
-        <CalendarPlus className="h-4 w-4" strokeWidth={1.75} /> {t("chat.planMeetup")}
+      <button onClick={onPlanMeetup} className="h-11 w-full rounded-full bg-primary text-sm font-semibold text-primary-foreground">
+        {t("chat.planMeetup")}
       </button>
       {meetups.isPending && <p className="text-sm text-muted-foreground">{t("meetups.loading")}</p>}
       {meetups.isError && <p className="text-sm text-destructive">{t("meetups.loadFailed")}</p>}
