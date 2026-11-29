@@ -2,7 +2,7 @@ import { createFileRoute, Link, useNavigate } from "@tanstack/react-router";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { toast } from "sonner";
-import { CalendarCheck, CalendarPlus, ChevronLeft, Eye, MoreHorizontal, PanelRight, Send, Shuffle, Sparkle } from "lucide-react";
+import { AtSign, CalendarCheck, CalendarPlus, ChevronLeft, Eye, MoreHorizontal, PanelRight, Send, Shuffle, Sparkle } from "lucide-react";
 import {
   AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription,
   AlertDialogFooter, AlertDialogHeader, AlertDialogTitle,
@@ -17,6 +17,7 @@ import { SpaceTour } from "@/components/see/SpaceTour";
 import { api } from "@/lib/api";
 import { gamesQuery, GUIDE_AUTHOR, resolveAuthor, spaceMeetupsQuery, spaceQuery, type Author, type Authors, type Game, type Meetup, type Mode, type Space, type TranslateLang, type TranslateResponse } from "@/lib/see";
 import { formatLangName, needsTranslation, useTranslatePreferences } from "@/lib/translate";
+import { applyMention, filterMentionCandidates, findActiveMention, mentionsUser, parseMentions } from "@/lib/mentions";
 import { useSpaceMessages } from "@/lib/use-space-messages";
 import { usePreferences } from "@/lib/preferences";
 import { LIMITS } from "../../../shared/validation";
@@ -112,7 +113,7 @@ function SpacePage() {
       {!me.space_tour_done && <SpaceTour />}
 
       <div className="mt-3 grid min-h-0 flex-1 gap-4 lg:grid-cols-[minmax(0,1fr)_340px]">
-        <Chat spaceId={spaceId} onPlanMeetup={() => openPlanMeetup(null)} onOpenMeetups={() => openPanel("meetups")} />
+        <Chat spaceId={spaceId} members={members} onPlanMeetup={() => openPlanMeetup(null)} onOpenMeetups={() => openPanel("meetups")} onOpenPeople={() => openPanel("people")} />
         <aside aria-label={t("space.panel")} className="hidden min-h-0 flex-col overflow-hidden rounded-3xl border border-border bg-card lg:flex">
           {panel}
         </aside>
@@ -221,13 +222,65 @@ type MsgTranslation = {
   loading: boolean;
 };
 
-function Chat({ spaceId, onPlanMeetup, onOpenMeetups }: { spaceId: string; onPlanMeetup: () => void; onOpenMeetups: () => void }) {
+function MentionBody({
+  text,
+  people,
+  mine,
+  onMentionClick,
+}: {
+  text: string;
+  people: Author[];
+  mine: boolean;
+  onMentionClick: () => void;
+}) {
+  const segments = useMemo(() => parseMentions(text, people), [text, people]);
+  return (
+    <p className="whitespace-pre-wrap break-words">
+      {segments.map((seg, idx) =>
+        seg.type === "mention" ? (
+          <button
+            key={idx}
+            type="button"
+            onClick={onMentionClick}
+            className={cn(
+              "inline rounded px-1 py-0.5 font-semibold transition-colors",
+              mine
+                ? "bg-primary-foreground/15 text-primary-foreground underline decoration-primary-foreground/50 underline-offset-2 hover:bg-primary-foreground/25"
+                : "bg-primary/12 text-primary hover:bg-primary/20",
+            )}
+          >
+            {seg.value}
+          </button>
+        ) : (
+          <span key={idx}>{seg.value}</span>
+        ),
+      )}
+    </p>
+  );
+}
+
+function Chat({
+  spaceId,
+  members,
+  onPlanMeetup,
+  onOpenMeetups,
+  onOpenPeople,
+}: {
+  spaceId: string;
+  members: Author[];
+  onPlanMeetup: () => void;
+  onOpenMeetups: () => void;
+  onOpenPeople: () => void;
+}) {
   const { me } = Route.useRouteContext();
   const { t, lang } = useT();
   const chat = useSpaceMessages(spaceId);
   const spaceMeetups = useQuery(spaceMeetupsQuery(spaceId));
   const { messages, authors } = chat;
   const [text, setText] = useState("");
+  const [cursor, setCursor] = useState(0);
+  const [mentionIdx, setMentionIdx] = useState(0);
+  const [dismissedAt, setDismissedAt] = useState<number | null>(null);
   const { preferredLang, autoTranslateChat } = useTranslatePreferences();
   const [msgTranslations, setMsgTranslations] = useState<Record<string, MsgTranslation>>({});
   const attemptedRef = useRef<Set<string>>(new Set());
@@ -235,6 +288,21 @@ function Chat({ spaceId, onPlanMeetup, onOpenMeetups }: { spaceId: string; onPla
   const nearBottom = useRef(true);
   const lastId = useRef<string | undefined>(undefined);
   const heightBeforeOlder = useRef<number | null>(null);
+
+  const allPeople = useMemo(() => {
+    const map = new Map<string, Author>();
+    for (const m of members) map.set(m.id, m);
+    for (const a of Object.values(authors)) if (!map.has(a.id)) map.set(a.id, a);
+    return [...map.values()];
+  }, [members, authors]);
+
+  const activeMention = useMemo(() => findActiveMention(text, cursor), [text, cursor]);
+  const mentionCandidates = useMemo(
+    () => (activeMention ? filterMentionCandidates(members, activeMention.query, me.id) : []),
+    [activeMention, members, me.id],
+  );
+  const mentionOpen = Boolean(activeMention && dismissedAt !== activeMention.start && mentionCandidates.length > 0);
+  const highlightedIdx = mentionCandidates.length > 0 ? Math.min(mentionIdx, mentionCandidates.length - 1) : 0;
 
   const meetupItems = spaceMeetups.data?.items ?? [];
   const meetupAuthors = useMemo(() => ({ ...authors, ...(spaceMeetups.data?.authors ?? {}) }), [authors, spaceMeetups.data?.authors]);
@@ -283,9 +351,45 @@ function Chat({ spaceId, onPlanMeetup, onOpenMeetups }: { spaceId: string; onPla
 
   const send = useMutation({
     mutationFn: (body: string) => api(`/spaces/${spaceId}/messages`, { method: "POST", body: { body } }),
-    onSuccess: () => { setText(""); nearBottom.current = true; void chat.poll(); },
+    onSuccess: () => { setText(""); setCursor(0); setDismissedAt(null); nearBottom.current = true; void chat.poll(); },
     onError: (e) => toast.error(e instanceof Error ? e.message : t("chat.notSent")),
   });
+
+  function selectMention(candidate: Author) {
+    if (!activeMention) return;
+    const next = applyMention(text, activeMention, candidate.name);
+    setText(next.text);
+    setCursor(next.cursor);
+    setMentionIdx(0);
+    setDismissedAt(null);
+    requestAnimationFrame(() => {
+      const el = composer.current;
+      if (!el) return;
+      el.focus();
+      el.setSelectionRange(next.cursor, next.cursor);
+    });
+  }
+
+  function triggerMentionPicker() {
+    const el = composer.current;
+    const caret = el ? (el.selectionStart ?? text.length) : text.length;
+    const before = text.slice(0, caret);
+    const after = text.slice(caret);
+    const needsSpaceBefore = before.length > 0 && !/[\s([{"']$/.test(before);
+    const prefix = `${needsSpaceBefore ? " " : ""}@`;
+    const nextText = `${before}${prefix}${after}`;
+    const nextCursor = before.length + prefix.length;
+    setText(nextText);
+    setCursor(nextCursor);
+    setMentionIdx(0);
+    setDismissedAt(null);
+    requestAnimationFrame(() => {
+      const target = composer.current;
+      if (!target) return;
+      target.focus();
+      target.setSelectionRange(nextCursor, nextCursor);
+    });
+  }
 
   async function translateMessage(messageId: string, body: string, lang: TranslateLang, silent = false) {
     const cacheKey = `${messageId}:${lang}`;
@@ -390,13 +494,14 @@ function Chat({ spaceId, onPlanMeetup, onOpenMeetups }: { spaceId: string; onPla
           const cacheKey = `${m.id}:${preferredLang}`;
           const tr = msgTranslations[cacheKey];
           const mine = m.user_id === me.id;
+          const taggedMe = !mine && mentionsUser(m.body, me.id, allPeople);
           const canTranslate = !mine && !tr?.alreadyInTargetLang && needsTranslation(m.body, preferredLang);
           if (m.kind === "guide") {
             const by = m.user_id ? resolveAuthor(authors, m.user_id).name : null;
             return (
-              <div key={m.id} className="animate-msg mx-auto max-w-[92%] rounded-2xl bg-tint px-4 py-3 text-sm">
+              <div key={m.id} className={cn("animate-msg mx-auto max-w-[92%] rounded-2xl bg-tint px-4 py-3 text-sm", taggedMe && "ring-1 ring-primary/40")}>
                 <p className="flex items-center gap-1.5 text-xs font-semibold text-primary"><Sparkle className="h-3.5 w-3.5" strokeWidth={1.5} /> SEE Guide{by && ` · ${t("chat.sharedBy", { name: by })}`}</p>
-                <p className="mt-1 leading-relaxed">{m.body}</p>
+                <div className="mt-1 leading-relaxed"><MentionBody text={m.body} people={allPeople} mine={false} onMentionClick={onOpenPeople} /></div>
                 {tr?.showing && tr.translatedText && !tr.alreadyInTargetLang && (
                   <p className="mt-2 border-t border-border/60 pt-2 text-xs leading-relaxed text-foreground/90">{tr.translatedText}</p>
                 )}
@@ -427,12 +532,12 @@ function Chat({ spaceId, onPlanMeetup, onOpenMeetups }: { spaceId: string; onPla
               <div className={cn("flex max-w-[80%] min-w-0 flex-col", mine ? "items-end" : "items-start")}>
                 {!grouped && (
                   <p className="mb-0.5 px-1 text-xs text-muted-foreground">
-                    {!mine && <span className="font-semibold">{a.name} · </span>}{timeAgo(m.created_at, lang)}{m.kind === "intro" && ` · ${t("chat.intro")}`}
+                    {!mine && <span className="font-semibold">{a.name} · </span>}{timeAgo(m.created_at, lang)}{m.kind === "intro" && ` · ${t("chat.intro")}`}{taggedMe && <span className="font-semibold text-primary"> · {t("chat.mentionedYou")}</span>}
                   </p>
                 )}
                 <div className={cn("rounded-2xl px-3.5 py-2 text-sm leading-relaxed",
-                  mine ? "rounded-br-md bg-primary text-primary-foreground" : "rounded-bl-md bg-muted")}>
-                  <p className="whitespace-pre-wrap">{m.body}</p>
+                  mine ? "rounded-br-md bg-primary text-primary-foreground" : taggedMe ? "rounded-bl-md bg-tint/75 ring-1 ring-primary/35" : "rounded-bl-md bg-muted")}>
+                  <MentionBody text={m.body} people={allPeople} mine={mine} onMentionClick={onOpenPeople} />
                   {tr?.showing && tr.translatedText && !tr.alreadyInTargetLang && (
                     <div className="mt-2 border-t border-border/60 pt-2 text-xs leading-relaxed text-foreground/85">
                       <p className="whitespace-pre-wrap">{tr.translatedText}</p>
@@ -460,21 +565,103 @@ function Chat({ spaceId, onPlanMeetup, onOpenMeetups }: { spaceId: string; onPla
           );
         })}
       </div>
-      <form onSubmit={(e) => { e.preventDefault(); if (text.trim() && !send.isPending) send.mutate(text.trim()); }} className="flex shrink-0 items-end gap-2 border-t border-border p-2.5">
+      <form onSubmit={(e) => { e.preventDefault(); if (text.trim() && !send.isPending) send.mutate(text.trim()); }} className="relative flex shrink-0 items-end gap-2 border-t border-border p-2.5">
+        {mentionOpen && (
+          <div
+            role="listbox"
+            aria-label={t("chat.mentionPeople")}
+            className="absolute bottom-full left-2.5 right-2.5 z-20 mb-2 max-h-56 overflow-y-auto rounded-2xl border border-border bg-card p-1.5 shadow-lg"
+          >
+            {mentionCandidates.map((candidate, idx) => {
+              const selected = idx === highlightedIdx;
+              return (
+                <button
+                  key={candidate.id}
+                  type="button"
+                  role="option"
+                  aria-selected={selected}
+                  onMouseDown={(e) => {
+                    e.preventDefault();
+                    selectMention(candidate);
+                  }}
+                  className={cn(
+                    "flex w-full items-center gap-2.5 rounded-xl px-2.5 py-2 text-left text-sm transition-colors",
+                    selected ? "bg-tint text-primary" : "hover:bg-muted",
+                  )}
+                >
+                  <PersonAvatar author={candidate} size={28} />
+                  <span className="min-w-0 flex-1 truncate font-medium">{candidate.name}</span>
+                  <span className="text-xs text-muted-foreground">@{candidate.name}</span>
+                </button>
+              );
+            })}
+          </div>
+        )}
         <button type="button" onClick={onPlanMeetup} aria-label={t("chat.planMeetup")} title={t("chat.planMeetup")}
           className="inline-flex h-11 w-11 shrink-0 items-center justify-center rounded-full text-muted-foreground hover:bg-muted hover:text-foreground">
           <CalendarPlus className="h-5 w-5" strokeWidth={1.5} />
         </button>
-        <textarea ref={composer} value={text} onChange={(e) => setText(e.target.value)} maxLength={LIMITS.message} placeholder={t("chat.placeholder")} aria-label={t("chat.messageLabel")}
-          rows={1} enterKeyHint={prefs.enterToSend ? "send" : "enter"}
-          onKeyDown={(e) => {
-            if (e.key !== "Enter" || e.nativeEvent.isComposing) return;
-            const sendKey = prefs.enterToSend ? !e.shiftKey : e.ctrlKey || e.metaKey;
-            if (!sendKey) return;
-            e.preventDefault();
-            e.currentTarget.form?.requestSubmit();
-          }}
-          className="max-h-40 min-h-11 min-w-0 flex-1 resize-none rounded-3xl border border-input bg-background px-4 py-2.5 text-[16px] leading-6 outline-hidden focus:border-accent sm:text-sm" />
+        <div className="flex min-w-0 flex-1 items-end rounded-3xl border border-input bg-background pl-4 pr-1.5 focus-within:border-accent">
+          <textarea
+            ref={composer}
+            value={text}
+            onChange={(e) => {
+              setText(e.target.value);
+              setCursor(e.target.selectionStart ?? e.target.value.length);
+              setMentionIdx(0);
+              setDismissedAt(null);
+            }}
+            onClick={(e) => setCursor(e.currentTarget.selectionStart ?? e.currentTarget.value.length)}
+            onKeyUp={(e) => setCursor(e.currentTarget.selectionStart ?? e.currentTarget.value.length)}
+            maxLength={LIMITS.message}
+            placeholder={t("chat.placeholder")}
+            aria-label={t("chat.messageLabel")}
+            rows={1}
+            enterKeyHint={prefs.enterToSend ? "send" : "enter"}
+            onKeyDown={(e) => {
+              if (mentionOpen) {
+                if (e.key === "ArrowDown") {
+                  e.preventDefault();
+                  setMentionIdx((i) => (i + 1) % mentionCandidates.length);
+                  return;
+                }
+                if (e.key === "ArrowUp") {
+                  e.preventDefault();
+                  setMentionIdx((i) => (i - 1 + mentionCandidates.length) % mentionCandidates.length);
+                  return;
+                }
+                if ((e.key === "Enter" || e.key === "Tab") && !e.nativeEvent.isComposing) {
+                  e.preventDefault();
+                  const pickCandidate = mentionCandidates[highlightedIdx];
+                  if (pickCandidate) selectMention(pickCandidate);
+                  return;
+                }
+                if (e.key === "Escape" && activeMention) {
+                  e.preventDefault();
+                  setDismissedAt(activeMention.start);
+                  return;
+                }
+              }
+              if (e.key !== "Enter" || e.nativeEvent.isComposing) return;
+              const sendKey = prefs.enterToSend ? !e.shiftKey : e.ctrlKey || e.metaKey;
+              if (!sendKey) return;
+              e.preventDefault();
+              e.currentTarget.form?.requestSubmit();
+            }}
+            className="max-h-40 min-h-11 min-w-0 flex-1 resize-none bg-transparent py-2.5 text-[16px] leading-6 outline-hidden sm:text-sm"
+          />
+          {members.some((m) => m.id !== me.id) && (
+            <button
+              type="button"
+              onClick={triggerMentionPicker}
+              aria-label={t("chat.mention")}
+              title={t("chat.mention")}
+              className="mb-1 inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-full text-muted-foreground hover:bg-muted hover:text-foreground"
+            >
+              <AtSign className="h-4 w-4" strokeWidth={1.75} />
+            </button>
+          )}
+        </div>
         <button disabled={!text.trim() || send.isPending} aria-label={t("chat.send")} className="inline-flex h-11 w-11 shrink-0 items-center justify-center rounded-full bg-primary text-primary-foreground disabled:opacity-40">
           <Send className="h-5 w-5" strokeWidth={1.5} />
         </button>

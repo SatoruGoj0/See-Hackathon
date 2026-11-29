@@ -7,7 +7,8 @@ export const en = {
   "auth.googleConnecting": "Connecting to Google…",
   "auth.googleFailed": "Google sign-in didn't complete. Please try again.",
   "auth.or": "or",
-  "auth.resetSent": "If there's an account for {email}, we've sent it a link to set a new password. The link works for 1 hour.",
+  "auth.resetSent":
+    "If there's an account for {email}, we've sent it a link to set a new password. The link works for 1 hour.",
   "auth.resetTitle": "Reset your password",
   "auth.sendReset": "Send reset link",
   "auth.testAccount": "Use test account",
@@ -19,6 +20,9 @@ export const en = {
   "chat.loadEarlier": "Load earlier messages",
   "chat.loadFailed": "Couldn't load messages.",
   "chat.loading": "Loading messages…",
+  "chat.mention": "Mention someone",
+  "chat.mentionPeople": "Mention a member",
+  "chat.mentionedYou": "Tagged you",
   "chat.messageLabel": "Message your Space",
   "chat.notSent": "Message not sent",
   "chat.placeholder": "Message",
@@ -168,16 +172,20 @@ export const en = {
   "landing.campusText": "Tell us if you study and where, and add your university to your profile.",
   "landing.campusTitle": "Made for campus life.",
   "landing.collabTags": "Side projects|Hackathons|Skill swaps|Co-founders",
-  "landing.collabText": "Meet makers with complementary skills to start projects and join hackathons.",
+  "landing.collabText":
+    "Meet makers with complementary skills to start projects and join hackathons.",
   "landing.demoCollab": "Build Club is looking for a designer for the December hackathon.",
   "landing.demoGuide": "Which place in your city do you wish more people knew about?",
   "landing.demoReply": "The tiny bookshop behind Rustaveli. Saturday walk?",
   "landing.demoSpace": "Weekend Wanderers",
   "landing.friendTags": "Coffee walks|Games night|Language exchange|Photo trips",
-  "landing.friendText": "Find people to explore the city with, share hobbies and build a circle that actually shows up.",
-  "landing.guideText": "SEE Guide posts conversation topics, nudges the group toward a first meetup and runs quick games like Two Truths and a Lie.",
+  "landing.friendText":
+    "Find people to explore the city with, share hobbies and build a circle that actually shows up.",
+  "landing.guideText":
+    "SEE Guide posts conversation topics, nudges the group toward a first meetup and runs quick games like Two Truths and a Lie.",
   "landing.guideTitle": "Meet SEE Guide.",
-  "landing.heroText": "Get matched into a micro-group of 4–6 people for friendship or collaboration.",
+  "landing.heroText":
+    "Get matched into a micro-group of 4–6 people for friendship or collaboration.",
   "landing.heroTitle": "Find your Space.",
   "landing.howItWorks": "How it works",
   "landing.howTitle": "Small groups instead of endless profile browsing",
@@ -186,11 +194,14 @@ export const en = {
   "landing.modesTitle": "Two ways to connect.",
   "landing.navModes": "Friendship & Collaboration",
   "landing.seeHow": "See how it works",
-  "landing.step1Body": "Share your interests, values, goals and the skills you bring. It takes about a minute.",
+  "landing.step1Body":
+    "Share your interests, values, goals and the skills you bring. It takes about a minute.",
   "landing.step1Title": "Tell us what you're after",
-  "landing.step2Body": "Our compatibility algorithm puts you in a micro-group of 4–6 people who fit and complement you.",
+  "landing.step2Body":
+    "Our compatibility algorithm puts you in a micro-group of 4–6 people who fit and complement you.",
   "landing.step2Title": "Get matched into a Space",
-  "landing.step3Body": "SEE Guide keeps the conversation going with topics, encouragement and games until you meet in person.",
+  "landing.step3Body":
+    "SEE Guide keeps the conversation going with topics, encouragement and games until you meet in person.",
   "landing.step3Title": "Talk, play, then meet",
   "meetups.checkIn": "Check in",
   "meetups.checkedIn": "Checked in",
@@ -292,7 +303,8 @@ export const en = {
   "settings.appearance": "Appearance",
   "settings.autoChat": "Translate chat automatically",
   "settings.autoFeed": "Translate feed automatically",
-  "settings.blocked": "Blocked by the browser. Allow notifications for this site in its settings, then turn this on.",
+  "settings.blocked":
+    "Blocked by the browser. Allow notifications for this site in its settings, then turn this on.",
   "settings.changePassword": "Change password",
   "settings.chat": "Chat",
   "settings.confirmFirst": "Confirm your email to get these.",
@@ -316,7 +328,8 @@ export const en = {
   "settings.notSupported": "This browser doesn't support notifications.",
   "settings.notifications": "Notifications",
   "settings.notifyAbout": "Notify me about",
-  "settings.notifyBlocked": "Your browser blocked notifications for SEE. Allow them in the browser's site settings.",
+  "settings.notifyBlocked":
+    "Your browser blocked notifications for SEE. Allow them in the browser's site settings.",
   "settings.notifyMeetups": "Meetups planned in my Spaces",
   "settings.notifyMessages": "New messages in my Spaces",
   "settings.notifyOnBody": "You'll hear about new messages while SEE is open.",
@@ -342,7 +355,8 @@ export const en = {
   "settings.theme": "Theme",
   "settings.thisDevice": "Saved on this device.",
   "settings.title": "Settings",
-  "settings.translateHint": "Messages and posts are translated into the app language ({lang}). When this is off, tap Translate under a message or post.",
+  "settings.translateHint":
+    "Messages and posts are translated into the app language ({lang}). When this is off, tap Translate under a message or post.",
   "space.backToSpaces": "Back to Spaces",
   "space.clear": "Clear chat",
   "space.clearFailed": "Couldn't clear the chat",
@@ -352,7 +366,8 @@ export const en = {
   "space.cleared": "Chat cleared for you",
   "space.leave": "Leave Space",
   "space.leaveFailed": "Couldn't leave the Space",
-  "space.leaveText": "You'll stop seeing this chat and its games, and we won't add you back automatically. Your messages stay visible to other members.",
+  "space.leaveText":
+    "You'll stop seeing this chat and its games, and we won't add you back automatically. Your messages stay visible to other members.",
   "space.leaveTitle": "Leave {name}?",
   "space.left": "You left {name}",
   "space.loading": "Loading Space…",
@@ -366,7 +381,8 @@ export const en = {
   "space.tabMeetups": "Meetups",
   "space.tabPeople": "People",
   "space.unavailable": "This Space isn't available.",
-  "spaces.emptyText": "We match you into a 2–6 person Space based on shared interests, values and location.",
+  "spaces.emptyText":
+    "We match you into a 2–6 person Space based on shared interests, values and location.",
   "spaces.emptyTitle": "Ready to meet your micro-group?",
   "spaces.findMatch": "Find a match",
   "spaces.finding": "Finding your Space…",
@@ -382,7 +398,8 @@ export const en = {
   "spaces.new_many": "{count} new",
   "spaces.new_one": "{count} new",
   "spaces.new_other": "{count} new",
-  "spaces.poolText": "We'll form your 2–6 person Space as soon as enough compatible people in your city join.",
+  "spaces.poolText":
+    "We'll form your 2–6 person Space as soon as enough compatible people in your city join.",
   "spaces.poolTitle": "You're in the matching pool",
   "spaces.title": "Your Spaces",
   "spaces.tryAgain": "Try matching again",
