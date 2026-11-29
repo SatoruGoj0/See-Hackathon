@@ -101,7 +101,7 @@ function Onboarding() {
         </div>
 
         {step === "check" && (
-          <section className="mt-10 flex flex-1 flex-col">
+          <section className="animate-enter mt-10 flex flex-1 flex-col">
             <h1 className="text-3xl font-semibold">{t("onboarding.checkTitle")}</h1>
             <p className="mt-2 text-muted-foreground">{t("onboarding.checkText", { name: me.display_name.split(" ")[0] ?? "" })}</p>
             <label htmlFor="birth-date" className="mt-8 text-sm font-semibold">{t("onboarding.birthDate")}</label>
@@ -148,7 +148,7 @@ function Onboarding() {
         )}
 
         {step === "intention" && (
-          <section className="mt-10 flex flex-1 flex-col">
+          <section className="animate-enter mt-10 flex flex-1 flex-col">
             <h1 className="text-3xl font-semibold">{t("onboarding.intentTitle")}</h1>
             <p className="mt-2 text-muted-foreground">{t("onboarding.intentText")}</p>
             <div className="mt-8 space-y-4">
@@ -182,7 +182,7 @@ function Onboarding() {
         )}
 
         {step === "about" && (
-          <section className="mt-10 flex flex-1 flex-col">
+          <section className="animate-enter mt-10 flex flex-1 flex-col">
             <h1 className="text-3xl font-semibold">{t("onboarding.aboutTitle")}</h1>
             <p className="mt-2 text-muted-foreground">{t("onboarding.aboutText")}</p>
 

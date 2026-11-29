@@ -268,6 +268,49 @@
 .text-large {
   font-size: 112.5%;
 }
+/*
+ * Motion. Short (120–260 ms), opacity and transform only, and nothing waits for an animation to
+ * finish: content is clickable from the first frame. "backwards" fill leaves no transform behind
+ * once it ends, so fixed and sticky children keep working. Reduce motion (below) turns all of it off.
+ */
+@keyframes see-enter {
+  from { opacity: 0; transform: translateY(6px); }
+}
+@keyframes see-fade {
+  from { opacity: 0; }
+}
+@keyframes see-msg {
+  from { opacity: 0; transform: translateY(4px) scale(0.98); }
+}
+@keyframes see-pop {
+  40% { transform: scale(1.25); }
+}
+.animate-enter { animation: see-enter 200ms cubic-bezier(0.2, 0.8, 0.2, 1) backwards; }
+.animate-fade { animation: see-fade 160ms ease-out backwards; }
+.animate-msg { animation: see-msg 160ms cubic-bezier(0.2, 0.8, 0.2, 1) backwards; }
+.animate-pop { animation: see-pop 260ms ease-out; }
+/* Lists: items rise in one after another, 30 ms apart, the whole list within 150 ms. */
+.stagger > * { animation: see-enter 220ms cubic-bezier(0.2, 0.8, 0.2, 1) backwards; }
+.stagger > :nth-child(2) { animation-delay: 30ms; }
+.stagger > :nth-child(3) { animation-delay: 60ms; }
+.stagger > :nth-child(4) { animation-delay: 90ms; }
+.stagger > :nth-child(5) { animation-delay: 120ms; }
+.stagger > :nth-child(n + 6) { animation-delay: 150ms; }
+/* Landing sections: cards rise in as they scroll into view. Browsers without scroll-driven
+   animations show them as they are. */
+@supports (animation-timeline: view()) {
+  .reveal > * {
+    animation: see-enter linear backwards;
+    animation-timeline: view();
+    animation-range: entry 0% entry 40%;
+  }
+}
+/* Buttons give a little when pressed. */
+button.rounded-full:not(:disabled):active,
+a.rounded-full:active {
+  scale: 0.97;
+}
+
 /* Settings → Reduce motion (on top of the system setting below). */
 .reduce-motion *,
 .reduce-motion *::before,

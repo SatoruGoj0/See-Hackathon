@@ -103,7 +103,10 @@ function Shell() {
             ))}
           </ul>
         </nav>
-        <main className="min-w-0"><Outlet /></main>
+        <main className="min-w-0">
+          {/* Each page fades in; keyed by path so it runs on every navigation. */}
+          <div key={path} className="animate-enter"><Outlet /></div>
+        </main>
       </div>
 
       <nav className={cn("fixed inset-x-0 bottom-0 z-20 border-t border-border bg-background md:hidden", inSpace && "hidden")}>
@@ -126,7 +129,7 @@ function UnreadBadge({ count, className }: { count: number; className?: string }
   const { t } = useT();
   if (count <= 0) return null;
   return (
-    <span className={cn("inline-flex h-5 min-w-5 items-center justify-center rounded-full bg-primary px-1.5 text-[11px] font-semibold leading-none text-primary-foreground", className)}>
+    <span key={count} className={cn("animate-pop inline-flex h-5 min-w-5 items-center justify-center rounded-full bg-primary px-1.5 text-[11px] font-semibold leading-none text-primary-foreground", className)}>
       <span className="sr-only">{t("nav.unread")} </span>{count > 99 ? "99+" : count}
     </span>
   );

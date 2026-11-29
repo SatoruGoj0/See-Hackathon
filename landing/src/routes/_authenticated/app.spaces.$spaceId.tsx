@@ -308,7 +308,7 @@ function Chat({ spaceId, onPlanMeetup, onOpenMeetups }: { spaceId: string; onPla
             const linked = m.meetup_id ? meetupsById.get(m.meetup_id) : undefined;
             const by = m.user_id ? resolveAuthor(authors, m.user_id).name : t("chat.someone");
             return (
-              <div key={m.id} className="space-y-1.5 py-1">
+              <div key={m.id} className="animate-msg space-y-1.5 py-1">
                 <p className="text-center text-xs text-muted-foreground">{t("chat.plannedMeetup", { name: by })} · {timeAgo(m.created_at, lang)}</p>
                 {linked ? (
                   <MeetupCard meetup={linked} authors={meetupAuthors} compact />
@@ -321,7 +321,7 @@ function Chat({ spaceId, onPlanMeetup, onOpenMeetups }: { spaceId: string; onPla
           if (m.kind === "guide") {
             const by = m.user_id ? resolveAuthor(authors, m.user_id).name : null;
             return (
-              <div key={m.id} className="mx-auto max-w-[92%] rounded-2xl bg-tint px-4 py-3 text-sm">
+              <div key={m.id} className="animate-msg mx-auto max-w-[92%] rounded-2xl bg-tint px-4 py-3 text-sm">
                 <p className="flex items-center gap-1.5 text-xs font-semibold text-primary"><Sparkle className="h-3.5 w-3.5" strokeWidth={1.5} /> SEE Guide{by && ` · ${t("chat.sharedBy", { name: by })}`}</p>
                 <p className="mt-1 leading-relaxed">{m.body}</p>
               </div>
@@ -333,7 +333,7 @@ function Chat({ spaceId, onPlanMeetup, onOpenMeetups }: { spaceId: string; onPla
           const prev = messages[i - 1];
           const grouped = prev && prev.user_id === m.user_id && (prev.kind === "text" || prev.kind === "intro");
           return (
-            <div key={m.id} className={cn("flex items-end gap-2", mine && "flex-row-reverse", grouped && "-mt-1.5")}>
+            <div key={m.id} className={cn("animate-msg flex items-end gap-2", mine && "flex-row-reverse", grouped && "-mt-1.5")}>
               {mine ? null : grouped ? <span className="w-7 shrink-0" /> : <PersonAvatar author={a} size={28} />}
               <div className={cn("flex max-w-[80%] min-w-0 flex-col", mine ? "items-end" : "items-start")}>
                 {!grouped && (
@@ -394,7 +394,7 @@ function SpacePanel({
           </button>
         ))}
       </div>
-      <div role="tabpanel" className="min-h-0 flex-1 overflow-y-auto p-4">
+      <div key={tab} role="tabpanel" className="animate-fade min-h-0 flex-1 overflow-y-auto p-4">
         {tab === "guide" && <GuideTab spaceId={spaceId} mode={mode} onPlanMeetup={onPlanMeetup} onShared={onShared} />}
         {tab === "meetups" && <MeetupsTab spaceId={spaceId} onPlanMeetup={() => onPlanMeetup(null)} />}
         {tab === "games" && <Games spaceId={spaceId} />}
@@ -426,7 +426,7 @@ function GuideTab({
     <div className="space-y-4">
       <div className="rounded-2xl bg-tint p-4">
         <p className="text-xs font-semibold text-primary">{t("guide.topicOfDay")}</p>
-        <p className="mt-2 text-base font-medium leading-snug">{topic}</p>
+        <p key={topic} className="animate-fade mt-2 text-base font-medium leading-snug">{topic}</p>
         <div className="mt-3 flex gap-2">
           <button onClick={() => share.mutate(topic)} disabled={share.isPending} className="h-10 flex-1 rounded-full bg-primary text-sm font-semibold text-primary-foreground disabled:opacity-60">{t("guide.shareInChat")}</button>
           <button onClick={() => setOffset(offset + 1)} aria-label={t("guide.anotherTopic")} className="inline-flex h-10 w-10 items-center justify-center rounded-full border border-border bg-card"><Shuffle className="h-4 w-4" strokeWidth={1.5} /></button>
@@ -461,7 +461,7 @@ function MeetupsTab({ spaceId, onPlanMeetup }: { spaceId: string; onPlanMeetup: 
       {meetups.isPending && <p className="text-sm text-muted-foreground">{t("meetups.loading")}</p>}
       {meetups.isError && <p className="text-sm text-destructive">{t("meetups.loadFailed")}</p>}
       {meetups.isSuccess && items.length === 0 && <p className="text-sm text-muted-foreground">{t("meetups.none")}</p>}
-      {items.map((m) => <MeetupCard key={m.id} meetup={m} authors={meetups.data?.authors} compact />)}
+      <div className="stagger space-y-3">{items.map((m) => <MeetupCard key={m.id} meetup={m} authors={meetups.data?.authors} compact />)}</div>
     </div>
   );
 }
@@ -489,7 +489,7 @@ function Games({ spaceId }: { spaceId: string }) {
     <div className="space-y-4">
       <NewTwoTruths spaceId={spaceId} />
       <NewWouldYouRather spaceId={spaceId} />
-      {games.data?.items.map((g) => <GameCard key={g.id} game={g} spaceId={spaceId} authors={authors} />)}
+      <div className="stagger space-y-4">{games.data?.items.map((g) => <GameCard key={g.id} game={g} spaceId={spaceId} authors={authors} />)}</div>
       {games.data?.items.length === 0 && <p className="text-sm text-muted-foreground">{t("games.none")}</p>}
     </div>
   );
@@ -508,7 +508,7 @@ function NewTwoTruths({ spaceId }: { spaceId: string }) {
   });
   if (!open) return <button onClick={() => setOpen(true)} className="h-12 w-full rounded-full bg-primary font-semibold text-primary-foreground">{t("games.startTT")}</button>;
   return (
-    <div className="rounded-3xl border border-border bg-card p-5">
+    <div className="animate-enter rounded-3xl border border-border bg-card p-5">
       <p className="font-semibold">{t("games.tt")}</p>
       <p className="text-sm text-muted-foreground">{t("games.ttHint")}</p>
       <div className="mt-4 space-y-2">
@@ -566,7 +566,7 @@ function GameCard({ game, spaceId, authors }: { game: Game; spaceId: string; aut
           const isLie = game.lie_index === i;
           return (
             <button key={i} disabled={mine || (isTT && game.revealed)} onClick={() => vote.mutate(i)}
-              className={cn("flex w-full items-center justify-between gap-3 rounded-2xl border px-4 py-3 text-left text-sm transition-colors",
+              className={cn("flex w-full items-center justify-between gap-3 rounded-2xl border px-4 py-3 text-left text-sm transition-[color,background-color,border-color,scale] duration-150 active:not-disabled:scale-[0.98]",
                 myVote === i ? "border-primary bg-tint" : "border-border",
                 game.revealed && isLie && "border-terracotta bg-terracotta/15")}>
               <span className="min-w-0">{o}</span>
