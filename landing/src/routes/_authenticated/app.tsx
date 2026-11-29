@@ -113,8 +113,8 @@ function Shell() {
         <ul className="grid grid-cols-4">
           {nav.map((n) => (
             <li key={n.to}>
-              <Link to={n.to} activeOptions={{ exact: n.exact }} className="relative flex h-16 flex-col items-center justify-center gap-1 text-xs font-semibold text-muted-foreground data-[status=active]:text-primary">
-                <n.icon className="h-5 w-5" strokeWidth={1.5} /> {n.label}
+              <Link to={n.to} activeOptions={{ exact: n.exact }} className="relative flex h-16 flex-col items-center justify-center gap-1 px-1 text-xs font-semibold text-muted-foreground data-[status=active]:text-primary">
+                <n.icon className="h-5 w-5" strokeWidth={1.5} /> <span className="max-w-full truncate">{n.label}</span>
                 {n.to === "/app/spaces" && <UnreadBadge count={unreadTotal} className="absolute left-1/2 top-2 ml-2" />}
               </Link>
             </li>

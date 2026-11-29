@@ -94,8 +94,9 @@ function Feed() {
         {t(tab === "meetups" ? "feed.meetupsTitle" : "feed.title", { mode: t(`mode.${mode}`) })}
       </h1>
       <TooltipProvider delayDuration={200}>
-        <div aria-label={t("feed.controls")} className="sticky top-[var(--app-header-height)] z-30 -mx-4 flex min-h-16 flex-wrap items-center justify-between gap-2 border-b border-border bg-background/95 px-4 py-1.5 backdrop-blur-sm sm:flex-nowrap sm:py-0 md:mx-0 md:px-0">
-          <div role="tablist" aria-label={t("feed.network")} className="flex h-12 min-w-0 items-center gap-1 sm:h-16">
+        <div aria-label={t("feed.controls")} className="sticky top-[var(--app-header-height)] z-30 -mx-4 flex h-16 items-center justify-between gap-2 border-b border-border bg-background/95 px-4 backdrop-blur-sm md:mx-0 md:px-0">
+          {/* One row on every screen: on a narrow phone (or in Georgian) the tabs scroll sideways. */}
+          <div role="tablist" aria-label={t("feed.network")} className="no-scrollbar flex h-full min-w-0 flex-1 items-center gap-1 overflow-x-auto">
             {tabs.map((t, idx) => (
               <Button key={t.key} variant="ghost" role="tab" aria-selected={tab === t.key} tabIndex={tab === t.key ? 0 : -1} onClick={() => setTab(t.key)}
                 onKeyDown={(e) => {
@@ -107,14 +108,15 @@ function Feed() {
                   const els = e.currentTarget.parentElement?.querySelectorAll<HTMLButtonElement>('[role="tab"]');
                   els?.[nextIdx]?.focus();
                 }}
-                className={cn("relative h-full rounded-none px-2 text-sm font-medium hover:bg-transparent sm:px-4",
+                className={cn("relative h-full shrink-0 rounded-none px-2 text-sm font-medium hover:bg-transparent sm:px-4",
                   tab === t.key ? "text-primary hover:text-primary after:absolute after:inset-x-2 after:bottom-0 after:h-0.5 after:bg-primary sm:after:inset-x-4" : "text-muted-foreground hover:text-foreground")}>
                 {t.label}
               </Button>
             ))}
           </div>
           <div className="flex shrink-0 items-center gap-1">
-            <div className="h-11 w-11">
+            {/* Room for the Out network settings button, kept on wider screens so the row doesn't jump. */}
+            <div className={cn("h-11 w-11", tab !== "out" && "hidden sm:block")}>
               {tab === "out" && (
                 <Tooltip>
                   <TooltipTrigger asChild>
@@ -128,7 +130,7 @@ function Feed() {
             </div>
             {tab === "meetups" ? (
               <Button onClick={() => openHostModal(null)} className="h-11 rounded-[8px] px-3 sm:px-4">
-                <CalendarPlus strokeWidth={1.5} /><span>{t("feed.createMeetup")}</span>
+                <CalendarPlus strokeWidth={1.5} /><span className="sr-only sm:not-sr-only">{t("feed.createMeetup")}</span>
               </Button>
             ) : (
               <Composer mode={mode} onPublished={() => { setTab("in"); requestAnimationFrame(() => window.scrollTo({ top: 0, behavior: "auto" })); }} />
