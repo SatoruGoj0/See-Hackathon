@@ -26,12 +26,13 @@ import {
   parseNewPost,
   parseProfilePatch,
   parseRegistration,
+  parseTranslate,
   parseVoteChoice,
   type Mode,
   type Result,
 } from "../../shared/validation.ts";
 import { createChatClient, createMatchingClient } from "./clients.ts";
-import { createConcierge } from "./concierge.ts";
+import { createConcierge, isLikelyEnglishAscii } from "./concierge.ts";
 import type { ChatServiceConfig, LlmConfig, RemoteServiceConfig } from "./config.ts";
 import { createDb, type EmailTokenPurpose } from "./db.ts";
 import { logMailer, resetPasswordMessage, verifyEmailMessage, type Mailer } from "./email.ts";
@@ -90,6 +91,8 @@ export function createApp(cfg: AppConfig) {
   const passwordChangeByUser = new AttemptLimiter(10, 15 * 60_000);
   // Profile photos: 20 uploads per user an hour.
   const avatarByUser = new AttemptLimiter(20, 60 * 60_000);
+  // Chat translations: 60 requests per user per minute.
+  const translateByUser = new AttemptLimiter(60, 60_000);
 
   const db = createDb(cfg.pool);
   const matching = createMatchingClient(cfg.matching ?? { url: null, apiKey: null, timeoutMs: 5_000 }, http);
@@ -427,24 +430,102 @@ export function createApp(cfg: AppConfig) {
   });
 
   /**
-   * After onboarding or a matching request, syncs the user with the Matching Engine VPS,
-   * persists any returned Spaces in Postgres (linking `external_room_id` to `space_id`),
-   * and syncs the rooms with the Chat VPS.
+   * After onboarding or a matching request:
+   * 1. Avoids duplicate Spaces when the user is already in a Space and no new waiting peers exist.
+   * 2. Places the user into the most compatible open (< 6 member) Space in `(city, mode)` first.
+   * 3. Falls back to the Matching Engine VPS and persists any newly formed Spaces (deduplicated).
    */
   async function assignSpacesForUser(
     userId: string,
     opts: { mode?: Mode; minGroupSize?: number; maxGroupSize?: number } = {},
   ) {
-    if (!matching.isConfigured) return [];
     const user = await db.getUserById(userId);
     if (!user) return [];
 
-    const res = await matching.requestMatch(user, opts);
-    if (!res.ok || !Array.isArray(res.data.spaces) || res.data.spaces.length === 0) {
-      return [];
+    const city = user.city || "Tbilisi";
+    const normalized = normalizeIntentions(user.intentions);
+    const targetModes: Mode[] = opts.mode
+      ? [opts.mode]
+      : normalized.length
+        ? normalized
+        : ["friendship"];
+    const userInterests = new Set(
+      (user.interests ?? []).map((i) => i.trim().toLowerCase()).filter(Boolean),
+    );
+
+    const assignedSpaces: any[] = [];
+    const modesNeedingEngine: Mode[] = [];
+
+    for (const mode of targetModes) {
+      const existingInMode = await db.listUserSpacesInCityMode(userId, city, mode);
+      if (existingInMode.length > 0) {
+        const currentMemberIds = existingInMode.flatMap((s) => s.memberIds);
+        const hasNewPeers = await db.hasUnmatchedUsersInCityMode({
+          city,
+          mode,
+          excludeUserIds: [userId, ...currentMemberIds],
+          connectInternationally: user.connect_internationally,
+        });
+        if (!hasNewPeers) {
+          continue;
+        }
+        modesNeedingEngine.push(mode);
+        continue;
+      }
+
+      const openCandidates = await db.listOpenSpacesForMatching({ city, mode });
+      let best: { space: any; score: number } | null = null;
+      for (const cand of openCandidates) {
+        if (cand.memberIds.includes(userId) || cand.exitedUserIds.includes(userId)) continue;
+        if (cand.memberIds.length >= 6) continue;
+
+        const candInterests = new Set(
+          cand.memberInterests.map((i) => i.trim().toLowerCase()).filter(Boolean),
+        );
+        let shared = 0;
+        for (const tag of userInterests) {
+          if (candInterests.has(tag)) shared++;
+        }
+
+        if (userInterests.size > 0 && candInterests.size > 0 && shared === 0) {
+          continue;
+        }
+        if (!best || shared > best.score) {
+          best = { space: cand.space, score: shared };
+        }
+      }
+
+      if (best) {
+        const joined = await db.addMemberToSpace(best.space.id, userId);
+        if (joined.added) {
+          await chat
+            .syncSpace({ id: best.space.id, name: best.space.name, mode: best.space.mode }, [userId])
+            .catch((err) => {
+              console.warn("Chat syncSpace failed:", err instanceof Error ? err.message : err);
+            });
+          if (matching.isConfigured) {
+            await matching.upsertUser(user, mode, "in_space").catch(() => {});
+          }
+          assignedSpaces.push(best.space);
+          continue;
+        }
+      }
+
+      modesNeedingEngine.push(mode);
     }
 
-    return persistSpaceProposals({ db, chat }, res.data.spaces);
+    if (matching.isConfigured && modesNeedingEngine.length > 0) {
+      for (const mode of modesNeedingEngine) {
+        const res = await matching.requestMatch(user, { ...opts, mode });
+        if (!res.ok || !Array.isArray(res.data.spaces) || res.data.spaces.length === 0) {
+          continue;
+        }
+        const persisted = await persistSpaceProposals({ db, chat, matching }, res.data.spaces);
+        assignedSpaces.push(...persisted);
+      }
+    }
+
+    return assignedSpaces;
   }
 
   // ---------- Profile ----------
@@ -750,6 +831,57 @@ export function createApp(cfg: AppConfig) {
   });
 
   // ---------- SEE Guide AI Concierge ----------
+  app.post("/translate", async (c) => {
+    const me = uid(c);
+    if (translateByUser.blocked(me)) {
+      return c.json({ error: "Too many translation requests. Try again in a moment." }, 429);
+    }
+    translateByUser.fail(me);
+
+    const parsed = parseTranslate(await body(c));
+    if (!parsed.ok) return bad(c, parsed);
+    const { text, targetLang } = parsed.value;
+
+    if (targetLang === "en" && isLikelyEnglishAscii(text)) {
+      return c.json({
+        translatedText: text,
+        sourceLang: "en",
+        alreadyInTargetLang: true,
+        cached: false,
+      });
+    }
+
+    const textHash = createHash("sha256").update(text).digest("hex");
+    const cached = await db.getCachedTranslation(textHash, targetLang);
+    if (cached) {
+      const sourceLang = cached.source_lang ?? "unknown";
+      return c.json({
+        translatedText: cached.translated_text,
+        sourceLang,
+        alreadyInTargetLang: sourceLang === targetLang,
+        cached: true,
+      });
+    }
+
+    try {
+      const result = await concierge.translateText({ text, targetLang });
+      await db.saveCachedTranslation({
+        textHash,
+        targetLang,
+        sourceLang: result.sourceLang,
+        translatedText: result.translatedText,
+      });
+      return c.json({
+        translatedText: result.translatedText,
+        sourceLang: result.sourceLang,
+        alreadyInTargetLang: result.alreadyInTargetLang,
+        cached: false,
+      });
+    } catch (err) {
+      console.warn("Translation failed:", err instanceof Error ? err.message : err);
+      return c.json({ error: "Translation service temporarily unavailable" }, 503);
+    }
+  });
   app.post("/spaces/:id/ai-meetup-suggestions", async (c) => {
     const spaceId = c.req.param("id");
     if (!(await db.isSpaceMember(spaceId, uid(c)))) return notFound(c);

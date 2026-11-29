@@ -164,9 +164,9 @@ export function loadConfig(env: Record<string, string | undefined> = process.env
   const llmModel =
     llmProvider === "openai"
       ? clean(env["OPENAI_MODEL"]) ?? "gpt-4o-mini"
-      : clean(env["GEMINI_MODEL"]) ?? "gemini-2.0-flash";
+      : clean(env["GEMINI_MODEL"]) ?? "gemini-2.5-flash";
   const llmBaseUrl = llmProvider === "openai" ? toHttpUrl(env["OPENAI_BASE_URL"]) : null;
-  const llmTimeoutMs = Math.min(toInt(clean(env["LLM_TIMEOUT_MS"]), 3_200, 200), 3_500);
+  const llmTimeoutMs = Math.min(toInt(clean(env["LLM_TIMEOUT_MS"]), 4_000, 200), 8_000);
 
   return {
     host: clean(env["HOST"]) ?? "127.0.0.1",

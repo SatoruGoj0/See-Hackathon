@@ -25,7 +25,7 @@ const THEMES: { value: Theme; label: "settings.system" | "settings.light" | "set
 ];
 
 function SettingsPage() {
-  const { t } = useT();
+  const { t, lang } = useT();
   const { me: signedIn } = Route.useRouteContext();
   const { data: me = signedIn } = useQuery(meQuery());
   const prefs = usePreferences();
@@ -34,15 +34,23 @@ function SettingsPage() {
     <div className="max-w-xl">
       <h1 className="text-3xl font-semibold">{t("settings.title")}</h1>
 
-      <Section title={t("settings.appearance")} note={t("settings.thisDevice")}>
+      <Section title={t("settings.languageSection")} note={t("settings.thisDevice")}>
         <label className="block text-sm font-medium">
-          {t("settings.language")}
+          {t("settings.appLanguage")}
           <select value={prefs.language} onChange={(e) => setPreferences({ language: e.target.value as typeof prefs.language })}
             className="mt-2 h-12 w-full rounded-2xl border border-input bg-card px-4 outline-hidden focus:border-accent">
             <option value="auto">{t("settings.languageAuto")}</option>
             {LANGS.map((l) => <option key={l} value={l}>{LANG_NAMES[l]}</option>)}
           </select>
         </label>
+        <Toggle id="auto-translate-chat" label={t("settings.autoChat")}
+          checked={prefs.autoTranslateChat} onChange={(v) => setPreferences({ autoTranslateChat: v })} />
+        <Toggle id="auto-translate-feed" label={t("settings.autoFeed")}
+          checked={prefs.autoTranslateFeed} onChange={(v) => setPreferences({ autoTranslateFeed: v })} />
+        <p className="text-sm text-muted-foreground">{t("settings.translateHint", { lang: LANG_NAMES[lang] })}</p>
+      </Section>
+
+      <Section title={t("settings.appearance")} note={t("settings.thisDevice")}>
         <div role="radiogroup" aria-label={t("settings.theme")} className="grid grid-cols-3 gap-2">
           {THEMES.map((theme) => (
             <button key={theme.value} role="radio" aria-checked={prefs.theme === theme.value} onClick={() => setPreferences({ theme: theme.value })}

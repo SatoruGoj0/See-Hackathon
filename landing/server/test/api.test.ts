@@ -8,10 +8,11 @@ import { after, before, describe, it } from "node:test";
 import pg from "pg";
 import { createApp, hashToken } from "../src/app.ts";
 import { createMatchingClient } from "../src/clients.ts";
-import { computeOverlappingTimeSlots, validateGroundedSuggestions } from "../src/concierge.ts";
+import { createConcierge, computeOverlappingTimeSlots, isLikelyEnglishAscii, validateGroundedSuggestions } from "../src/concierge.ts";
 import { loadConfig } from "../src/config.ts";
 import { createDb, type UserRecord } from "../src/db.ts";
 import type { Email } from "../src/email.ts";
+import { persistSpaceProposals } from "../src/internal.ts";
 import { migrate } from "../src/migrate.ts";
 
 const DB = process.env["TEST_DATABASE_URL"];
@@ -187,6 +188,172 @@ describe("createMatchingClient", () => {
     } finally {
       console.warn = origWarn;
     }
+  });
+});
+
+describe("translation helpers", () => {
+  it("detects ASCII English messages and skips unnecessary rewrites", () => {
+    assert.equal(isLikelyEnglishAscii("Hey Nino! Coffee at 7? 👋"), true);
+    assert.equal(isLikelyEnglishAscii("გამარჯობა, შევხვდეთ სტამბაში"), false);
+    assert.equal(isLikelyEnglishAscii("Привет! Как дела?"), false);
+  });
+
+  it("translates via configured LLM, preserves same-language text, and throws when unconfigured", async () => {
+    const unconfigured = createConcierge({
+      provider: null,
+      apiKey: null,
+      model: "gpt-4o-mini",
+      baseUrl: null,
+      timeoutMs: 2000,
+    });
+    await assert.rejects(unconfigured.translateText({ text: "გამარჯობა", targetLang: "en" }), /not configured/);
+
+    const mocked = createConcierge(
+      { provider: "openai", apiKey: "test-key", model: "gpt-4o-mini", baseUrl: null, timeoutMs: 2000 },
+      async () =>
+        Response.json({
+          choices: [
+            {
+              message: {
+                content: JSON.stringify({ sourceLang: "ka", translatedText: "Hello, let's meet at Stamba!" }),
+              },
+            },
+          ],
+        }),
+    );
+    const res = await mocked.translateText({ text: "გამარჯობა, შევხვდეთ სტამბაში!", targetLang: "en" });
+    assert.deepEqual(res, {
+      translatedText: "Hello, let's meet at Stamba!",
+      sourceLang: "ka",
+      alreadyInTargetLang: false,
+    });
+
+    const sameLang = createConcierge(
+      { provider: "openai", apiKey: "test-key", model: "gpt-4o-mini", baseUrl: null, timeoutMs: 2000 },
+      async () =>
+        Response.json({
+          choices: [
+            {
+              message: {
+                content: JSON.stringify({ sourceLang: "ka", translatedText: "Slightly reworded" }),
+              },
+            },
+          ],
+        }),
+    );
+    const sameRes = await sameLang.translateText({ text: "გამარჯობა", targetLang: "ka" });
+    assert.deepEqual(sameRes, {
+      translatedText: "გამარჯობა",
+      sourceLang: "ka",
+      alreadyInTargetLang: true,
+    });
+
+    // Gemini provider with fenced JSON and 404 fallback to gemini-2.5-flash
+    const geminiModels: string[] = [];
+    const geminiMock = createConcierge(
+      { provider: "gemini", apiKey: "gm-key", model: "gemini-2.0-flash", baseUrl: null, timeoutMs: 4000 },
+      async (input) => {
+        geminiModels.push(String(input));
+        if (String(input).includes("gemini-2.0-flash")) {
+          return new Response(JSON.stringify({ error: { message: "not found" } }), { status: 404 });
+        }
+        return Response.json({
+          candidates: [
+            {
+              content: {
+                parts: [
+                  {
+                    text: '```json\n{"sourceLang": "ru", "translatedText": "Hi everyone!"}\n```',
+                  },
+                ],
+              },
+            },
+          ],
+        });
+      },
+    );
+    const geminiRes = await geminiMock.translateText({ text: "Привет всем!", targetLang: "en" });
+    assert.deepEqual(geminiRes, {
+      translatedText: "Hi everyone!",
+      sourceLang: "ru",
+      alreadyInTargetLang: false,
+    });
+    assert.equal(geminiModels.length, 2);
+    assert.ok(geminiModels[1]!.includes("gemini-2.5-flash"));
+  });
+});
+
+describe("persistSpaceProposals deduplication", () => {
+  it("skips creating a duplicate Space when member set matches an existing Space and marks members in_space", async () => {
+    const existingSpace = { id: "spc-existing", name: "Existing Space", mode: "collaboration" as const };
+    let createCount = 0;
+    let chatSyncCount = 0;
+    const upsertedStatuses: { id: string; status: string }[] = [];
+
+    const fakeDb = {
+      getSpaceByExternalRoomId: async () => null,
+      findSpaceByMemberSet: async (memberIds: string[]) =>
+        [...memberIds].sort().join(",") === "11111111-1111-4111-8111-111111111111,22222222-2222-4222-8222-222222222222"
+          ? existingSpace
+          : null,
+      getUsersByIds: async (ids: string[]) =>
+        ids.map((id) => ({
+          id,
+          email: null,
+          display_name: id,
+          avatar_url: null,
+          bio: null,
+          age: 24,
+          is_student: false,
+          university: null,
+          intentions: ["collaboration" as const],
+          interests: ["AI"],
+          city: "Tbilisi",
+          connect_internationally: true,
+          onboarded: true,
+          space_tour_done: false,
+        })),
+      createSpace: async () => {
+        createCount++;
+        return { space: { id: "new-spc", name: "Dup", mode: "collaboration" }, addedMemberIds: [] };
+      },
+    } as any;
+
+    const fakeChat = {
+      syncSpace: async () => {
+        chatSyncCount++;
+        return null;
+      },
+    } as any;
+
+    const fakeMatching = {
+      isConfigured: true,
+      upsertUser: async (u: UserRecord, _mode: string, status: string) => {
+        upsertedStatuses.push({ id: u.id, status });
+        return { ok: true, status: 200, data: {} };
+      },
+    } as any;
+
+    const out = await persistSpaceProposals({ db: fakeDb, chat: fakeChat, matching: fakeMatching }, [
+      {
+        matchingSpaceId: "spc_dup_proposal",
+        name: "Duplicate Makers",
+        mode: "collaboration",
+        description: "Duplicate",
+        city: "Tbilisi",
+        memberIds: [
+          "22222222-2222-4222-8222-222222222222",
+          "11111111-1111-4111-8111-111111111111",
+        ],
+      },
+    ]);
+
+    assert.equal(createCount, 0);
+    assert.equal(chatSyncCount, 0);
+    assert.equal(out.length, 1);
+    assert.equal(out[0].id, "spc-existing");
+    assert.equal(upsertedStatuses.length, 2);
+    assert.ok(upsertedStatuses.every((x) => x.status === "in_space"));
   });
 });
 
@@ -752,11 +919,20 @@ describe("SEE API", { skip: !DB && "set TEST_DATABASE_URL to run API tests" }, (
     assert.equal(spaceDetailRes.status, 200);
     assert.ok(remoteCalls.some((c) => c.method === "GET" && c.url === "http://matching.internal:8000/api/v1/spaces/spc_test_makers"));
 
-    // POST /api/matching/request ("Find Match") syncs user, creates returned Spaces, and syncs to Chat
+    // POST /api/matching/request ("Find Match") for a fresh user in friendship mode syncs user, creates returned Spaces, and syncs to Chat
+    const uid2 = randomUUID();
+    await pool.query(
+      `INSERT INTO users (id, google_sub, display_name, intentions, interests, city, onboarded, birth_date)
+       VALUES ($1,$2,$3,$4,$5,$6,true,$7)`,
+      [uid2, `sub-${uid2}`, "Sandro", ["friendship"], ["Hiking"], "Tbilisi", ADULT],
+    );
+    const tok2 = randomBytes(32).toString("hex");
+    await pool.query(`INSERT INTO sessions (token, user_id, expires_at) VALUES ($1,$2, now() + interval '1 day')`, [hashToken(tok2), uid2]);
+
     const findMatchRes = await wired.request("/api/matching/request", {
       method: "POST",
-      headers: { cookie: `see_session=${token}`, "content-type": "application/json" },
-      body: JSON.stringify({ mode: "collaboration", min_group_size: 4, max_group_size: 5 }),
+      headers: { cookie: `see_session=${tok2}`, "content-type": "application/json" },
+      body: JSON.stringify({ mode: "friendship", min_group_size: 4, max_group_size: 5 }),
     });
     assert.equal(findMatchRes.status, 200);
     const findMatchJson = (await findMatchRes.json()) as {
@@ -787,6 +963,14 @@ describe("SEE API", { skip: !DB && "set TEST_DATABASE_URL to run API tests" }, (
     );
 
     // POST /api/matching/request returns queued: true when Matching Engine forms 0 Spaces
+    const uid3 = randomUUID();
+    await pool.query(
+      `INSERT INTO users (id, google_sub, display_name, intentions, interests, city, onboarded, birth_date)
+       VALUES ($1,$2,$3,$4,$5,$6,true,$7)`,
+      [uid3, `sub-${uid3}`, "Tako", ["friendship"], ["Pottery"], "Tbilisi", ADULT],
+    );
+    const tok3 = randomBytes(32).toString("hex");
+    await pool.query(`INSERT INTO sessions (token, user_id, expires_at) VALUES ($1,$2, now() + interval '1 day')`, [hashToken(tok3), uid3]);
     const queuedApp = createApp({
       pool,
       appUrl: APP_URL,
@@ -798,15 +982,15 @@ describe("SEE API", { skip: !DB && "set TEST_DATABASE_URL to run API tests" }, (
           return Response.json({ ...parsed, reliability_score: 0.75 });
         }
         if (url.endsWith("/api/v1/spaces/match")) {
-          return Response.json({ city: "Tbilisi", intention: "collaboration", dry_run: false, matched_count: 0, unmatched_user_ids: [uid], spaces: [], duration_ms: 1.0 });
+          return Response.json({ city: "Tbilisi", intention: "friendship", dry_run: false, matched_count: 0, unmatched_user_ids: [uid3], spaces: [], duration_ms: 1.0 });
         }
         return Response.json({ ok: true });
       },
     });
     const queuedRes = await queuedApp.request("/api/matching/request", {
       method: "POST",
-      headers: { cookie: `see_session=${token}`, "content-type": "application/json" },
-      body: JSON.stringify({ mode: "collaboration" }),
+      headers: { cookie: `see_session=${tok3}`, "content-type": "application/json" },
+      body: JSON.stringify({ mode: "friendship" }),
     });
     assert.equal(queuedRes.status, 200);
     const queuedJson = (await queuedRes.json()) as { ok: boolean; matchedSpaces: any[]; queued: boolean };
@@ -826,7 +1010,7 @@ describe("SEE API", { skip: !DB && "set TEST_DATABASE_URL to run API tests" }, (
     const candidatesJson = (await candidatesRes.json()) as { items: any[] };
     assert.ok(candidatesJson.items.some((u) => u.id === uid));
 
-    // POST /api/internal/matching/sync-all pushes onboarded users and persists matched Spaces
+    // POST /api/internal/matching/sync-all pushes onboarded users and deduplicates already-matched groups
     const syncAllCalls: { url: string; body: any }[] = [];
     const syncAllApp = createApp({
       pool,
@@ -873,9 +1057,8 @@ describe("SEE API", { skip: !DB && "set TEST_DATABASE_URL to run API tests" }, (
     assert.equal(syncAllRes.status, 200);
     const syncAllJson = (await syncAllRes.json()) as { syncedUsers: number; createdSpaces: any[] };
     assert.ok(syncAllJson.syncedUsers >= 1);
-    assert.ok(syncAllJson.createdSpaces.some((s) => s.external_room_id === "spc_sync_all_collab"));
+    assert.ok(syncAllJson.createdSpaces.some((s) => s.id === realSpace.id), "deduplicated against existing Space");
     assert.ok(syncAllCalls.some((c) => c.url.endsWith("/api/v1/users") && c.body.user_id === uid && c.body.status === "waiting"));
-    assert.ok(syncAllCalls.some((c) => c.url.endsWith("/rooms/sync")));
 
     // Chat VPS posts a SEE Guide message via internal API
     const guideMsg = await wired.request(`/api/internal/spaces/${realSpace.id}/messages`, {
@@ -1313,5 +1496,192 @@ describe("SEE API", { skip: !DB && "set TEST_DATABASE_URL to run API tests" }, (
     const recJson = (await recRes.json()) as { items: any[] };
     assert.equal(recJson.items.length, 2);
     assert.ok(recJson.items.every((r) => r.intention === "collaboration"));
+  });
+
+  it("translates chat messages with Postgres cache hit/miss, English pass-through, and 503 when LLM is unconfigured", async () => {
+    const trUser = await user("Translator", { intentions: ["friendship"] });
+    assert.equal((await app.request("/api/translate", { method: "POST", body: JSON.stringify({ text: "გამარჯობა" }) })).status, 401);
+
+    let llmCalls = 0;
+    const trApp = createApp({
+      pool,
+      appUrl: APP_URL,
+      llm: { provider: "openai", apiKey: "test-key", model: "gpt-4o-mini", baseUrl: null, timeoutMs: 2000 },
+      fetch: async (input) => {
+        if (String(input).includes("/chat/completions")) {
+          llmCalls += 1;
+          return Response.json({
+            choices: [
+              {
+                message: {
+                  content: JSON.stringify({ sourceLang: "ka", translatedText: "Hey, coffee at Stamba at 7?" }),
+                },
+              },
+            ],
+          });
+        }
+        return Response.json({});
+      },
+    });
+
+    const tokRows = await pool.query(`SELECT token FROM sessions WHERE user_id = $1`, [trUser.id]);
+    assert.ok(tokRows.rows[0]);
+    const rawTok = randomBytes(32).toString("hex");
+    await pool.query(`INSERT INTO sessions (token, user_id, expires_at) VALUES ($1, $2, now() + interval '1 day')`, [hashToken(rawTok), trUser.id]);
+    const callTr = async (body: unknown, targetApp = trApp) => {
+      const res = await targetApp.request("/api/translate", {
+        method: "POST",
+        headers: { cookie: `see_session=${rawTok}`, "content-type": "application/json" },
+        body: JSON.stringify(body),
+      });
+      return { status: res.status, json: (await res.json()) as any };
+    };
+
+    // 1. Smart English pass-through (zero LLM calls)
+    const enSkip = await callTr({ text: "Hey everyone, coffee at Stamba? 👋", targetLang: "en" });
+    assert.equal(enSkip.status, 200);
+    assert.equal(enSkip.json.alreadyInTargetLang, true);
+    assert.equal(enSkip.json.translatedText, "Hey everyone, coffee at Stamba? 👋");
+    assert.equal(llmCalls, 0);
+
+    // 2. Cache miss -> calls LLM once and stores in translation_cache
+    const miss = await callTr({ text: "გამარჯობა, სტამბაში ყავა 7-ზე?", targetLang: "en" });
+    assert.equal(miss.status, 200);
+    assert.equal(miss.json.translatedText, "Hey, coffee at Stamba at 7?");
+    assert.equal(miss.json.sourceLang, "ka");
+    assert.equal(miss.json.alreadyInTargetLang, false);
+    assert.equal(miss.json.cached, false);
+    assert.equal(llmCalls, 1);
+
+    // 3. Cache hit -> returns cached translation without calling LLM again
+    const hit = await callTr({ text: "გამარჯობა, სტამბაში ყავა 7-ზე?", targetLang: "en" });
+    assert.equal(hit.status, 200);
+    assert.equal(hit.json.translatedText, "Hey, coffee at Stamba at 7?");
+    assert.equal(hit.json.cached, true);
+    assert.equal(llmCalls, 1);
+
+    // 4. Graceful 503 when LLM is unconfigured
+    const noLlmRes = await callTr({ text: "Привет всем!", targetLang: "en" }, app);
+    assert.equal(noLlmRes.status, 503);
+    assert.equal(noLlmRes.json.error, "Translation service temporarily unavailable");
+  });
+
+  it("prevents duplicate Spaces for [A, B], joins compatible 3rd user C into [A, B, C], and blocks 7th user from full 6-member Space", async () => {
+    const engineCalls: { url: string; body: any }[] = [];
+    const chatSyncs: { space_id: string; member_ids: string[] }[] = [];
+
+    const dedupApp = createApp({
+      pool,
+      appUrl: APP_URL,
+      matching: { url: "http://matching.internal:8000", apiKey: "m-key", timeoutMs: 2000 },
+      chat: { url: "http://chat.internal:8001", wsUrl: "wss://chat.internal/ws", apiKey: "c-key", timeoutMs: 2000, proxyMessages: false },
+      fetch: async (input, init) => {
+        const url = String(input);
+        const parsed = init?.body ? JSON.parse(String(init.body)) : null;
+        if (url.includes("matching.internal")) engineCalls.push({ url, body: parsed });
+        if (url.endsWith("/rooms/sync") && parsed) {
+          chatSyncs.push({ space_id: parsed.space_id, member_ids: parsed.member_ids });
+          return Response.json({ ok: true });
+        }
+        if (url.endsWith("/api/v1/users")) return Response.json({ ...parsed });
+        if (url.endsWith("/api/v1/spaces/match")) {
+          return Response.json({ city: "Batumi", intention: "collaboration", dry_run: false, matched_count: 0, unmatched_user_ids: [], spaces: [], duration_ms: 1 });
+        }
+        return Response.json({ ok: true });
+      },
+    });
+
+    const makeOnboardedUser = async (name: string, city: string, interests: string[]) => {
+      const u = await user(name, { intentions: ["collaboration"], city, interests });
+      return u;
+    };
+
+    const userA = await makeOnboardedUser("Alpha", "Batumi", ["AI", "Coffee"]);
+    const userB = await makeOnboardedUser("Beta", "Batumi", ["AI", "Design"]);
+    const createdPair = await db.createSpace({
+      name: "Batumi Builders",
+      mode: "collaboration",
+      city: "Batumi",
+      memberIds: [userA.id, userB.id],
+    });
+    const spaceId = createdPair.space.id;
+
+    // 1. [A, B] already share a Space and nobody else is waiting -> no duplicate Space created
+    const callsBeforeRepeat = engineCalls.length;
+    const reqA = await dedupApp.request("/api/matching/request", {
+      method: "POST",
+      headers: {
+        cookie: `see_session=${(() => {
+          return "";
+        })()}`,
+      },
+    });
+    assert.equal(reqA.status, 401);
+
+    const makeCookie = async (userId: string) => {
+      const t = randomBytes(32).toString("hex");
+      await pool.query(`INSERT INTO sessions (token, user_id, expires_at) VALUES ($1,$2, now() + interval '1 day')`, [hashToken(t), userId]);
+      return `see_session=${t}`;
+    };
+
+    const cookieA = await makeCookie(userA.id);
+    const repeatMatch = await dedupApp.request("/api/matching/request", {
+      method: "POST",
+      headers: { cookie: cookieA, "content-type": "application/json" },
+      body: JSON.stringify({ mode: "collaboration" }),
+    });
+    assert.equal(repeatMatch.status, 200);
+    const repeatJson = (await repeatMatch.json()) as { matchedSpaces: any[]; queued: boolean };
+    assert.equal(repeatJson.matchedSpaces.length, 0);
+    assert.equal(repeatJson.queued, true);
+    assert.equal(engineCalls.length, callsBeforeRepeat, "did not even hit Matching Engine when nobody new is waiting");
+
+    // 2. 3rd compatible user C (shares "Coffee" in Batumi) joins existing [A, B] -> [A, B, C]
+    const userC = await makeOnboardedUser("Gamma", "Batumi", ["Coffee", "Startups"]);
+    const cookieC = await makeCookie(userC.id);
+    const joinRes = await dedupApp.request("/api/matching/request", {
+      method: "POST",
+      headers: { cookie: cookieC, "content-type": "application/json" },
+      body: JSON.stringify({ mode: "collaboration" }),
+    });
+    assert.equal(joinRes.status, 200);
+    const joinJson = (await joinRes.json()) as { matchedSpaces: any[]; queued: boolean };
+    assert.equal(joinJson.queued, false);
+    assert.equal(joinJson.matchedSpaces.length, 1);
+    assert.equal(joinJson.matchedSpaces[0].id, spaceId);
+
+    const afterJoin = await db.getSpaceWithMembers(spaceId);
+    assert.deepEqual(afterJoin?.memberIds.sort(), [userA.id, userB.id, userC.id].sort());
+    assert.ok(chatSyncs.some((s) => s.space_id === spaceId && s.member_ids.includes(userC.id)));
+    assert.ok(
+      engineCalls.some(
+        (c) => c.url.endsWith("/api/v1/users") && c.body.user_id === userC.id && c.body.status === "in_space",
+      ),
+      "marks C as in_space in Matching Engine",
+    );
+
+    // 3. Fill Space to 6 members, then verify 7th user G is NOT added to the full Space
+    const userD = await makeOnboardedUser("Delta", "Batumi", ["AI"]);
+    const userE = await makeOnboardedUser("Epsilon", "Batumi", ["AI"]);
+    const userF = await makeOnboardedUser("Zeta", "Batumi", ["AI"]);
+    assert.equal((await db.addMemberToSpace(spaceId, userD.id)).added, true);
+    assert.equal((await db.addMemberToSpace(spaceId, userE.id)).added, true);
+    assert.equal((await db.addMemberToSpace(spaceId, userF.id)).added, true);
+
+    const userG = await makeOnboardedUser("Eta", "Batumi", ["AI", "Coffee"]);
+    assert.equal((await db.addMemberToSpace(spaceId, userG.id)).reason, "full");
+    const cookieG = await makeCookie(userG.id);
+    const seventhRes = await dedupApp.request("/api/matching/request", {
+      method: "POST",
+      headers: { cookie: cookieG, "content-type": "application/json" },
+      body: JSON.stringify({ mode: "collaboration" }),
+    });
+    assert.equal(seventhRes.status, 200);
+    const seventhJson = (await seventhRes.json()) as { matchedSpaces: any[]; queued: boolean };
+    assert.equal(seventhJson.matchedSpaces.length, 0);
+    assert.equal(seventhJson.queued, true);
+    const fullCheck = await db.getSpaceWithMembers(spaceId);
+    assert.equal(fullCheck?.memberIds.length, 6);
+    assert.ok(!fullCheck?.memberIds.includes(userG.id));
   });
 });

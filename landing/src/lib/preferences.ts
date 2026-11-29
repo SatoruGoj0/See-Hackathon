@@ -13,6 +13,9 @@ export type Preferences = {
   enterToSend: boolean;
   /** Show browser notifications on this device (the browser also has to allow them). */
   browserNotifications: boolean;
+  /** Translate other people's chat messages / feed posts into the interface language without a tap. */
+  autoTranslateChat: boolean;
+  autoTranslateFeed: boolean;
 };
 
 export const DEFAULT_PREFERENCES: Preferences = {
@@ -22,6 +25,8 @@ export const DEFAULT_PREFERENCES: Preferences = {
   reduceMotion: false,
   enterToSend: true,
   browserNotifications: false,
+  autoTranslateChat: false,
+  autoTranslateFeed: false,
 };
 
 export const PREFERENCES_KEY = "see-preferences";

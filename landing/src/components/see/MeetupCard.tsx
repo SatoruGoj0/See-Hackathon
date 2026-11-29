@@ -2,10 +2,12 @@ import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
 import { Calendar, CheckCircle2, ExternalLink, MapPin, Users } from "lucide-react";
 import { toast } from "sonner";
+import { InlineTranslator } from "@/components/see/InlineTranslator";
 import { PersonAvatar } from "@/components/see/PersonAvatar";
 import { Button } from "@/components/ui/button";
 import { api } from "@/lib/api";
 import { googleMapsUrl, resolveAuthor, type Authors, type Meetup } from "@/lib/see";
+import { useTranslatePreferences } from "@/lib/translate";
 import { cn } from "@/lib/utils";
 import { formatWhen, useT } from "@/i18n";
 
@@ -20,6 +22,9 @@ export function MeetupCard({
 }) {
   const qc = useQueryClient();
   const { t, lang } = useT();
+  const { preferredLang, autoTranslateChat, autoTranslateFeed } = useTranslatePreferences();
+  // Compact cards sit in a Space chat; full cards are in the feed.
+  const autoTranslate = compact ? autoTranslateChat : autoTranslateFeed;
   const isGoing = meetup.my_rsvp === "going";
   const isCheckedIn = meetup.my_rsvp === "checked_in";
   const inSeat = isGoing || isCheckedIn;
@@ -100,8 +105,24 @@ export function MeetupCard({
       <h3 className={cn("mt-2.5 font-sans font-semibold tracking-normal", compact ? "text-base" : "text-lg")}>
         {meetup.title}
       </h3>
+      <InlineTranslator
+        itemId={`meetup-title:${meetup.id}`}
+        text={meetup.title}
+        targetLang={preferredLang}
+        label={t("translate.button")}
+        auto={autoTranslate}
+      />
       {meetup.description && (
-        <p className="mt-1 text-sm text-muted-foreground">{meetup.description}</p>
+        <div className="mt-1">
+          <p className="text-sm text-muted-foreground">{meetup.description}</p>
+          <InlineTranslator
+            itemId={`meetup-desc:${meetup.id}`}
+            text={meetup.description}
+            targetLang={preferredLang}
+            label={t("translate.button")}
+            auto={autoTranslate}
+          />
+        </div>
       )}
 
       <div className="mt-3 space-y-1.5 text-sm text-muted-foreground">

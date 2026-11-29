@@ -15,7 +15,8 @@ import { PersonAvatar } from "@/components/see/PersonAvatar";
 import { SeeGuideMeetupSuggestions } from "@/components/see/SeeGuideMeetupSuggestions";
 import { SpaceTour } from "@/components/see/SpaceTour";
 import { api } from "@/lib/api";
-import { gamesQuery, GUIDE_AUTHOR, resolveAuthor, spaceMeetupsQuery, spaceQuery, type Author, type Authors, type Game, type Meetup, type Mode, type Space } from "@/lib/see";
+import { gamesQuery, GUIDE_AUTHOR, resolveAuthor, spaceMeetupsQuery, spaceQuery, type Author, type Authors, type Game, type Meetup, type Mode, type Space, type TranslateLang, type TranslateResponse } from "@/lib/see";
+import { formatLangName, needsTranslation, useTranslatePreferences } from "@/lib/translate";
 import { useSpaceMessages } from "@/lib/use-space-messages";
 import { usePreferences } from "@/lib/preferences";
 import { LIMITS } from "../../../shared/validation";
@@ -212,6 +213,14 @@ function SpaceMenu({ space }: { space: Space }) {
   );
 }
 
+type MsgTranslation = {
+  translatedText?: string;
+  sourceLang?: string;
+  alreadyInTargetLang?: boolean;
+  showing: boolean;
+  loading: boolean;
+};
+
 function Chat({ spaceId, onPlanMeetup, onOpenMeetups }: { spaceId: string; onPlanMeetup: () => void; onOpenMeetups: () => void }) {
   const { me } = Route.useRouteContext();
   const { t, lang } = useT();
@@ -219,6 +228,9 @@ function Chat({ spaceId, onPlanMeetup, onOpenMeetups }: { spaceId: string; onPla
   const spaceMeetups = useQuery(spaceMeetupsQuery(spaceId));
   const { messages, authors } = chat;
   const [text, setText] = useState("");
+  const { preferredLang, autoTranslateChat } = useTranslatePreferences();
+  const [msgTranslations, setMsgTranslations] = useState<Record<string, MsgTranslation>>({});
+  const attemptedRef = useRef<Set<string>>(new Set());
   const scroller = useRef<HTMLDivElement>(null);
   const nearBottom = useRef(true);
   const lastId = useRef<string | undefined>(undefined);
@@ -275,6 +287,63 @@ function Chat({ spaceId, onPlanMeetup, onOpenMeetups }: { spaceId: string; onPla
     onError: (e) => toast.error(e instanceof Error ? e.message : t("chat.notSent")),
   });
 
+  async function translateMessage(messageId: string, body: string, lang: TranslateLang, silent = false) {
+    const cacheKey = `${messageId}:${lang}`;
+    if (attemptedRef.current.has(cacheKey)) return;
+    attemptedRef.current.add(cacheKey);
+    setMsgTranslations((prev) => ({ ...prev, [cacheKey]: { showing: false, loading: true } }));
+
+    try {
+      const res = await api<TranslateResponse>("/translate", {
+        method: "POST",
+        body: { text: body, targetLang: lang },
+      });
+      setMsgTranslations((prev) => ({
+        ...prev,
+        [cacheKey]: {
+          translatedText: res.translatedText,
+          sourceLang: res.sourceLang,
+          alreadyInTargetLang: res.alreadyInTargetLang,
+          showing: !res.alreadyInTargetLang,
+          loading: false,
+        },
+      }));
+    } catch (e) {
+      attemptedRef.current.delete(cacheKey);
+      setMsgTranslations((prev) => {
+        const next = { ...prev };
+        delete next[cacheKey];
+        return next;
+      });
+      if (!silent) {
+        toast.error(e instanceof Error ? e.message : t("translate.failed"));
+      }
+    }
+  }
+
+  function handleToggleMessageTranslation(messageId: string, body: string) {
+    const cacheKey = `${messageId}:${preferredLang}`;
+    const existing = msgTranslations[cacheKey];
+    if (existing?.translatedText) {
+      setMsgTranslations((prev) => ({
+        ...prev,
+        [cacheKey]: { ...existing, showing: !existing.showing },
+      }));
+      return;
+    }
+    void translateMessage(messageId, body, preferredLang, false);
+  }
+
+  useEffect(() => {
+    if (!autoTranslateChat) return;
+    for (const m of messages) {
+      if (m.kind === "meetup" || m.user_id === me.id) continue;
+      if (!needsTranslation(m.body, preferredLang)) continue;
+      const cacheKey = `${m.id}:${preferredLang}`;
+      if (attemptedRef.current.has(cacheKey)) continue;
+      void translateMessage(m.id, m.body, preferredLang, true);
+    }
+  }, [autoTranslateChat, messages, preferredLang, me.id]);
   return (
     <section aria-label={t("chat.label")} className="flex min-h-0 flex-col overflow-hidden rounded-3xl border border-border bg-card">
       {nextMeetup && (
@@ -318,17 +387,37 @@ function Chat({ spaceId, onPlanMeetup, onOpenMeetups }: { spaceId: string; onPla
               </div>
             );
           }
+          const cacheKey = `${m.id}:${preferredLang}`;
+          const tr = msgTranslations[cacheKey];
+          const mine = m.user_id === me.id;
+          const canTranslate = !mine && !tr?.alreadyInTargetLang && needsTranslation(m.body, preferredLang);
           if (m.kind === "guide") {
             const by = m.user_id ? resolveAuthor(authors, m.user_id).name : null;
             return (
               <div key={m.id} className="animate-msg mx-auto max-w-[92%] rounded-2xl bg-tint px-4 py-3 text-sm">
                 <p className="flex items-center gap-1.5 text-xs font-semibold text-primary"><Sparkle className="h-3.5 w-3.5" strokeWidth={1.5} /> SEE Guide{by && ` · ${t("chat.sharedBy", { name: by })}`}</p>
                 <p className="mt-1 leading-relaxed">{m.body}</p>
+                {tr?.showing && tr.translatedText && !tr.alreadyInTargetLang && (
+                  <p className="mt-2 border-t border-border/60 pt-2 text-xs leading-relaxed text-foreground/90">{tr.translatedText}</p>
+                )}
+                {canTranslate && (
+                  <button
+                    type="button"
+                    disabled={tr?.loading}
+                    onClick={() => handleToggleMessageTranslation(m.id, m.body)}
+                    className="mt-1.5 inline-flex items-center gap-1 text-[11px] font-medium text-primary underline-offset-2 hover:underline disabled:opacity-60"
+                  >
+                    {tr?.loading
+                      ? t("translate.working")
+                      : tr?.showing
+                        ? t("translate.showOriginal", { lang: formatLangName(tr.sourceLang ?? "auto", lang) })
+                        : t("translate.button")}
+                  </button>
+                )}
               </div>
             );
           }
           const a = m.user_id ? resolveAuthor(authors, m.user_id) : GUIDE_AUTHOR;
-          const mine = m.user_id === me.id;
           // Consecutive messages from the same person are grouped: one avatar and name per run.
           const prev = messages[i - 1];
           const grouped = prev && prev.user_id === m.user_id && (prev.kind === "text" || prev.kind === "intro");
@@ -341,8 +430,31 @@ function Chat({ spaceId, onPlanMeetup, onOpenMeetups }: { spaceId: string; onPla
                     {!mine && <span className="font-semibold">{a.name} · </span>}{timeAgo(m.created_at, lang)}{m.kind === "intro" && ` · ${t("chat.intro")}`}
                   </p>
                 )}
-                <p className={cn("whitespace-pre-wrap rounded-2xl px-3.5 py-2 text-sm leading-relaxed",
-                  mine ? "rounded-br-md bg-primary text-primary-foreground" : "rounded-bl-md bg-muted")}>{m.body}</p>
+                <div className={cn("rounded-2xl px-3.5 py-2 text-sm leading-relaxed",
+                  mine ? "rounded-br-md bg-primary text-primary-foreground" : "rounded-bl-md bg-muted")}>
+                  <p className="whitespace-pre-wrap">{m.body}</p>
+                  {tr?.showing && tr.translatedText && !tr.alreadyInTargetLang && (
+                    <div className="mt-2 border-t border-border/60 pt-2 text-xs leading-relaxed text-foreground/85">
+                      <p className="whitespace-pre-wrap">{tr.translatedText}</p>
+                    </div>
+                  )}
+                </div>
+                {canTranslate && (
+                  <div className="mt-1 px-1">
+                    <button
+                      type="button"
+                      disabled={tr?.loading}
+                      onClick={() => handleToggleMessageTranslation(m.id, m.body)}
+                      className="inline-flex items-center gap-1 text-[11px] font-medium text-muted-foreground underline-offset-2 hover:text-foreground hover:underline disabled:opacity-60"
+                    >
+                      {tr?.loading
+                        ? t("translate.working")
+                        : tr?.showing
+                          ? t("translate.showOriginal", { lang: formatLangName(tr.sourceLang ?? "auto", lang) })
+                          : t("translate.button")}
+                    </button>
+                  </div>
+                )}
               </div>
             </div>
           );

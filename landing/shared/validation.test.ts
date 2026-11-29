@@ -19,6 +19,7 @@ import {
   parseNewMeetup,
   parseNewPost,
   parseProfilePatch,
+  parseTranslate,
   parseVoteChoice,
 } from "./validation.ts";
 
@@ -148,5 +149,18 @@ describe("matching & meetup parsers", () => {
     assert.deepEqual(parseMeetupRsvp({ status: "going" }), { ok: true, value: "going" });
     assert.deepEqual(parseMeetupRsvp({ rsvp_status: "cancelled" }), { ok: true, value: "cancelled" });
     assert.equal(parseMeetupRsvp({ status: "unknown" }).ok, false);
+  });
+
+  it("validates translation requests", () => {
+    assert.equal(parseTranslate({ text: "   " }).ok, false);
+    assert.equal(parseTranslate({ text: "hello", targetLang: "fr" }).ok, false);
+    assert.deepEqual(parseTranslate({ text: "  გამარჯობა  " }), {
+      ok: true,
+      value: { text: "გამარჯობა", targetLang: "en" },
+    });
+    assert.deepEqual(parseTranslate({ text: "Hello!", targetLang: "KA" }), {
+      ok: true,
+      value: { text: "Hello!", targetLang: "ka" },
+    });
   });
 });

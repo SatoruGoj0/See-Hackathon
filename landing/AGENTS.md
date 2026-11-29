@@ -103,6 +103,11 @@
 - SEE Guide topics, encouragement and Would You Rather pairs are per language in `src/lib/seeguide.ts`.
 - Still English only: server error messages, emails, AI meetup ideas and page titles in `head()`.
 - Georgian text uses Noto Sans Georgian (Rubik has no Georgian letters).
+- One language setting per page: the switcher on the landing and sign-in pages, "App language"
+  in Settings → Language. Chat messages, posts, comments and meetups are translated into that same
+  language (`POST /api/translate`, `src/lib/translate.ts`, `InlineTranslator`): by tap, or
+  automatically with "Translate chat/feed automatically" in Settings → Language. Don't add another
+  language picker inside the chat or the feed.
 
 ## Tests
 - `bun run test` for the web app (vitest + jsdom), `cd server && npm test` for the API and shared rules

@@ -159,6 +159,14 @@ export type FeedRecommendation = {
   suggested_activity: string;
 };
 
+export type TranslateLang = "en" | "ka" | "ru";
+export type TranslateResponse = {
+  translatedText: string;
+  sourceLang: string;
+  alreadyInTargetLang: boolean;
+  cached: boolean;
+};
+
 export type PostsPage = { items: Post[]; authors: AuthorRow[]; next: string | null };
 export type MessagesPage = { items: Message[]; authors: AuthorRow[]; hasMore: boolean };
 export type MatchRequestResponse = {

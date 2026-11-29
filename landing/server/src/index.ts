@@ -49,7 +49,7 @@ const stopNotifications =
     ? () => {}
     : createNotificationJobs({ db: createDb(pool), mailer, appUrl: config.appUrl }).start();
 console.log(
-  `SEE API listening on ${config.host}:${config.port} (db=${config.db.connectionString ? "url" : `${config.db.host}:${config.db.port}/${config.db.database}`}, matching=${config.matching.url ?? "local-fallback"}, chat=${config.chat.url ?? "local-db"})`,
+  `SEE API listening on ${config.host}:${config.port} (db=${config.db.connectionString ? "url" : `${config.db.host}:${config.db.port}/${config.db.database}`}, matching=${config.matching.url ?? "local-fallback"}, chat=${config.chat.url ?? "local-db"}, llm=${config.llm.provider ? `${config.llm.provider}:${config.llm.model}` : "disabled"})`,
 );
 
 for (const sig of ["SIGINT", "SIGTERM"] as const) {
