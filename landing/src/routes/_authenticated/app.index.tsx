@@ -2,11 +2,7 @@ import { createFileRoute, Link } from "@tanstack/react-router";
 import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { toast } from "sonner";
-<<<<<<< HEAD
 import { Calendar, CalendarPlus, ExternalLink, Heart, Languages, MapPin, MessageCircle, PenLine, Send, Settings2, Sparkle, Trash2 } from "lucide-react";
-=======
-import { Calendar, CalendarPlus, ExternalLink, Heart, MapPin, MessageCircle, PenLine, Send, Settings2, Trash2 } from "lucide-react";
->>>>>>> 1c63017bb042488903a5ad7a94d38607584065c4
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle, DialogTrigger } from "@/components/ui/dialog";
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "@/components/ui/tooltip";
@@ -16,7 +12,7 @@ import { MeetupCard } from "@/components/see/MeetupCard";
 import { useMode } from "@/components/see/mode";
 import { PersonAvatar } from "@/components/see/PersonAvatar";
 import { api } from "@/lib/api";
-import { FEED_SCOPES, feedMeetupsQuery, feedRecommendationsQuery, googleMapsUrl, initialsOf, postsQuery, resolveAuthor, toAuthors, type Authors, type FeedRecommendation, type FeedScope, type Mode, type Post, type TranslateLang } from "@/lib/see";
+import { FEED_SCOPES, feedMeetupsQuery, feedRecommendationsQuery, googleMapsUrl, initialsOf, postsQuery, resolveAuthor, toAuthors, type Authors, type FeedRecommendation, type FeedScope, type Mode, type Post } from "@/lib/see";
 import { useTranslatePreferences } from "@/lib/translate";
 import { LIMITS, TRANSLATE_LANGS } from "../../../shared/validation";
 import { cn } from "@/lib/utils";
@@ -118,7 +114,6 @@ function Feed() {
               </Button>
             ))}
           </div>
-<<<<<<< HEAD
           <div className="flex shrink-0 items-center gap-1.5">
             <div
               role="group"
@@ -146,21 +141,6 @@ function Feed() {
                   </button>
                 );
               })}
-=======
-          <div className="flex shrink-0 items-center gap-1">
-            {/* Room for the Out network settings button, kept on wider screens so the row doesn't jump. */}
-            <div className={cn("h-11 w-11", tab !== "out" && "hidden sm:block")}>
-              {tab === "out" && (
-                <Tooltip>
-                  <TooltipTrigger asChild>
-                    <Button asChild variant="ghost" size="icon" className="h-11 w-11 rounded-xl text-muted-foreground">
-                      <Link to="/app/profile" aria-label={t("feed.outPrefs")}><Settings2 strokeWidth={1.5} /></Link>
-                    </Button>
-                  </TooltipTrigger>
-                  <TooltipContent>{t("feed.outPrefs")}</TooltipContent>
-                </Tooltip>
-              )}
->>>>>>> 1c63017bb042488903a5ad7a94d38607584065c4
             </div>
             <button
               type="button"
@@ -176,16 +156,19 @@ function Feed() {
             >
               {t("translate.auto")}
             </button>
-            {tab === "out" && (
-              <Tooltip>
-                <TooltipTrigger asChild>
-                  <Button asChild variant="ghost" size="icon" className="h-11 w-11 rounded-[8px] text-muted-foreground">
-                    <Link to="/app/profile" aria-label={t("feed.outPrefs")}><Settings2 strokeWidth={1.5} /></Link>
-                  </Button>
-                </TooltipTrigger>
-                <TooltipContent>{t("feed.outPrefs")}</TooltipContent>
-              </Tooltip>
-            )}
+            {/* Room for the Out network settings button, kept on wider screens so the row doesn't jump. */}
+            <div className={cn("h-11 w-11", tab !== "out" && "hidden sm:block")}>
+              {tab === "out" && (
+                <Tooltip>
+                  <TooltipTrigger asChild>
+                    <Button asChild variant="ghost" size="icon" className="h-11 w-11 rounded-xl text-muted-foreground">
+                      <Link to="/app/profile" aria-label={t("feed.outPrefs")}><Settings2 strokeWidth={1.5} /></Link>
+                    </Button>
+                  </TooltipTrigger>
+                  <TooltipContent>{t("feed.outPrefs")}</TooltipContent>
+                </Tooltip>
+              )}
+            </div>
             {tab === "meetups" ? (
               <Button onClick={() => openHostModal(null)} className="h-11 rounded-xl px-3 sm:px-4">
                 <CalendarPlus strokeWidth={1.5} /><span className="sr-only sm:not-sr-only">{t("feed.createMeetup")}</span>
