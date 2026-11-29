@@ -1,6 +1,6 @@
 # SEE (Social Exchange Experience)
 
-> **Find your Space:** curated, intention-driven micro-groups of **2–6 compatible people** in Tbilisi, Georgia — guided by **SEEGuide** AI and seamlessly transitioning into real-world meetups at local **B2B Partner** venues.
+> **Find your Space:** curated, intention-driven micro-groups of **4–6 compatible people** in Tbilisi, Georgia — guided by **SEEGuide** AI and seamlessly transitioning into real-world meetups at local **B2B Partner** venues.
 
 Built for **Hack Days Georgia 2026** (*Agentic Consumer* track).
 
