@@ -1,0 +1,39 @@
+# /etc/systemd/system/see-chat.service
+# Install: see deploy/RUNBOOK.md. One process only: the WebSocket ConnectionManager and the AI
+# worker are in-memory, so do NOT run several workers/instances until a Redis manager exists.
+[Unit]
+Description=SEE chat engine (FastAPI + WebSocket)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=see
+Group=see
+WorkingDirectory=/opt/see-chat
+EnvironmentFile=/opt/see-chat/.env
+ExecStart=/opt/see-chat/.venv/bin/see-chat
+Restart=on-failure
+RestartSec=3
+TimeoutStopSec=20
+# Room for ~200+ sockets plus DB connections.
+LimitNOFILE=8192
+
+# Hardening
+NoNewPrivileges=true
+PrivateTmp=true
+PrivateDevices=true
+ProtectSystem=strict
+ProtectHome=true
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectControlGroups=true
+RestrictSUIDSGID=true
+RestrictNamespaces=true
+LockPersonality=true
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+CapabilityBoundingSet=
+ReadOnlyPaths=/opt/see-chat
+
+[Install]
+WantedBy=multi-user.target
