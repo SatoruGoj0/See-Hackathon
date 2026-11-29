@@ -104,7 +104,7 @@ export function InlineTranslator({
     <div className={cn("mt-1.5", className)}>
       {showing && entry && (
         <div className="mb-1.5 rounded-2xl border border-border bg-muted/45 px-3.5 py-2.5 text-left text-sm leading-relaxed">
-          <p className="mb-1 text-[11px] font-semibold text-primary">
+          <p className="mb-1 text-xs font-semibold text-primary">
             {t("translate.from", { lang: formatLangName(entry.sourceLang, lang) })}
           </p>
           <p className="whitespace-pre-wrap break-words">{entry.translatedText}</p>

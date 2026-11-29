@@ -405,7 +405,7 @@ function Chat({ spaceId, onPlanMeetup, onOpenMeetups }: { spaceId: string; onPla
                     type="button"
                     disabled={tr?.loading}
                     onClick={() => handleToggleMessageTranslation(m.id, m.body)}
-                    className="mt-1.5 inline-flex items-center gap-1 text-[11px] font-medium text-primary underline-offset-2 hover:underline disabled:opacity-60"
+                    className="mt-1.5 inline-flex items-center gap-1 text-xs font-medium text-primary underline-offset-2 hover:underline disabled:opacity-60"
                   >
                     {tr?.loading
                       ? t("translate.working")
@@ -445,7 +445,7 @@ function Chat({ spaceId, onPlanMeetup, onOpenMeetups }: { spaceId: string; onPla
                       type="button"
                       disabled={tr?.loading}
                       onClick={() => handleToggleMessageTranslation(m.id, m.body)}
-                      className="inline-flex items-center gap-1 text-[11px] font-medium text-muted-foreground underline-offset-2 hover:text-foreground hover:underline disabled:opacity-60"
+                      className="inline-flex items-center gap-1 text-xs font-medium text-muted-foreground underline-offset-2 hover:text-foreground hover:underline disabled:opacity-60"
                     >
                       {tr?.loading
                         ? t("translate.working")

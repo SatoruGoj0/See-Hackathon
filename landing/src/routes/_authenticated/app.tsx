@@ -129,7 +129,7 @@ function UnreadBadge({ count, className }: { count: number; className?: string }
   const { t } = useT();
   if (count <= 0) return null;
   return (
-    <span key={count} className={cn("animate-pop inline-flex h-5 min-w-5 items-center justify-center rounded-full bg-primary px-1.5 text-[11px] font-semibold leading-none text-primary-foreground", className)}>
+    <span key={count} className={cn("animate-pop inline-flex h-5 min-w-5 items-center justify-center rounded-full bg-primary px-1.5 text-xs font-semibold leading-none text-primary-foreground", className)}>
       <span className="sr-only">{t("nav.unread")} </span>{count > 99 ? "99+" : count}
     </span>
   );

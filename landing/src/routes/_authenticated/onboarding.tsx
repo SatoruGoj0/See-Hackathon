@@ -97,7 +97,7 @@ function Onboarding() {
           <span>{t("onboarding.aboutMinute")}</span>
         </div>
         <div className="mt-2 h-1.5 rounded-full bg-muted">
-          <div className="h-full rounded-full bg-accent transition-all duration-300" style={{ width: `${progress}%` }} />
+          <div className="h-full rounded-full bg-accent transition-[width] duration-200" style={{ width: `${progress}%` }} />
         </div>
 
         {step === "check" && (
